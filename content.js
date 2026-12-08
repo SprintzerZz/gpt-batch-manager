@@ -31,7 +31,10 @@
     projectLookupTimer: null,
     projectLookupPromise: null,
     projectLookupAt: 0,
-    projectLookupUnavailable: false
+    projectLookupUnavailable: false,
+    apiProjects: [],
+    apiProjectsAt: 0,
+    apiProjectsPromise: null
   };
 
   // 同时兼容 /c/id 和 https://chatgpt.com/c/id 两种链接形式。
@@ -137,9 +140,10 @@
       .forEach((project) => projectColor(project.name));
     const links = allConversationLinks();
     const { byLink: projectByLink, recentLinks } = projectAssignments(links, projects);
+    const allProjects = mergeProjects(projects, state.apiProjects);
     const directProjects = new Map();
     links.forEach((link) => {
-      const project = projectForConversation(link, projects, projectByLink);
+      const project = projectForConversation(link, allProjects, projectByLink);
       if (!project) return;
       const descriptor = { name: project.name, key: projectPath(project.link) || project.key };
       directProjects.set(link, descriptor);
@@ -154,7 +158,9 @@
         conversationRow(link).classList.add('gbm-hidden');
         return;
       }
-      updateProjectTag(link, directProjects.get(link) || state.projectById.get(id));
+      // 项目目录内的对话统一不显示标签，仅在“最近”区域显示项目标签。
+      const tagProject = recentLinks.has(link) ? (directProjects.get(link) || state.projectById.get(id)) : null;
+      updateProjectTag(link, tagProject);
       const existingBox = link.querySelector('.gbm-checkbox');
       if (link.dataset.gbmReady && existingBox) {
         existingBox.title = t('选择此对话', 'Select this conversation');
@@ -210,14 +216,23 @@
 
   function projectAssignments(links, projects) {
     const root = state.sidebar || document;
-    const events = projects.filter((project) => root.contains(project.link))
+    const events = projects.filter((project) => project.link && root.contains(project.link))
       .map((project) => ({ node: project.link, project }));
-    root.querySelectorAll('span, div, h2, h3, [role="heading"]').forEach((node) => {
-      if (node.children.length > 3 || !/^(最近|Recents|Recent|已归档|Archived)$/i.test(node.textContent?.trim() || '')) return;
-      if (!node.closest(SELECTOR) && !node.querySelector(SELECTOR)) {
-        events.push({ node, section: /^(最近|Recents|Recent)$/i.test(node.textContent.trim()) ? 'recent' : 'other' });
-      }
-    });
+    const headingNodes = [...root.querySelectorAll('span, div, h2, h3, button, [role="heading"]')]
+      .filter((node) => {
+        if (node.children.length > 3) return false;
+        const text = node.textContent?.trim() || '';
+        if (!/^(最近|你的聊天|Recents|Recent|Your chats|项目|Projects|已归档|Archived)$/i.test(text)) return false;
+        return !node.closest(SELECTOR) && !node.querySelector(SELECTOR);
+      });
+    headingNodes
+      .filter((node) => !headingNodes.some((other) => other !== node && node.contains(other)))
+      .forEach((node) => {
+        const text = node.textContent.trim();
+        const section = /^(最近|你的聊天|Recents|Recent|Your chats)$/i.test(text) ? 'recent'
+          : /^(项目|Projects)$/i.test(text) ? 'projects' : 'other';
+        events.push({ node, section });
+      });
     links.forEach((link) => events.push({ node: link, link }));
     events.sort((a, b) => a.node === b.node ? 0
       : a.node.compareDocumentPosition(b.node) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
@@ -243,7 +258,7 @@
   function projectForConversation(link, projects, projectByLink) {
     const path = projectPath(link);
     if (path) {
-      const project = projects.find((item) => projectPath(item.link) === path);
+      const project = projects.find((item) => (projectPath(item.link) || item.key) === path);
       if (project) return project;
     }
     return projectByLink.get(link) || null;
@@ -327,10 +342,21 @@
     }, 800);
   }
 
+  function extractApiProject(item) {
+    const gizmo = item?.gizmo?.gizmo || item?.gizmo || item;
+    const id = gizmo?.id || item?.project_id || item?.id;
+    const name = (gizmo?.display?.name || gizmo?.name || item?.display?.name || item?.name || '').replace(/\s+/g, ' ').trim();
+    if (typeof id !== 'string' || !id.startsWith('g-p-') || !name) return null;
+    const conversations = item?.gizmo?.conversations || item?.conversations;
+    return { id, gizmo, name, conversations };
+  }
+
   async function loadProjectMemberships(missing) {
     if (!await getAccessToken()) return;
     const uiProjects = sidebarProjects();
     const projects = [];
+    const apiProjects = [];
+    const seenApiIds = new Set();
     const cursors = new Set();
     let cursor = null;
     for (let pageNumber = 0; pageNumber < 8; pageNumber += 1) {
@@ -341,14 +367,17 @@
       const page = await readProjectJson(url);
       if (!Array.isArray(page.items)) return;
       for (const item of page.items) {
-        const gizmo = item.gizmo?.gizmo || item.gizmo || item;
-        const id = gizmo.id || item.project_id;
-        const name = gizmo.display?.name || gizmo.name || item.name;
-        if (typeof id !== 'string' || !id.startsWith('g-p-') || typeof name !== 'string') continue;
+        const parsed = extractApiProject(item);
+        if (!parsed) continue;
+        const { id, gizmo, name, conversations } = parsed;
+        if (!seenApiIds.has(id)) {
+          seenApiIds.add(id);
+          apiProjects.push({ id, gizmoId: id, name, key: `/g/${id}`, link: null });
+          projectColor(name);
+        }
         const match = uiProjects.find((project) => projectPath(project.link) === `/g/${id}`) ||
           uiProjects.find((project) => project.name === name);
         const descriptor = { name, key: match ? projectPath(match.link) || match.key : `/g/${id}` };
-        const conversations = item.gizmo?.conversations || item.conversations;
         projects.push({ id, descriptor, needsFetch: !conversations?.items?.length &&
           gizmo.num_interactions !== 0 });
         addProjectConversations(conversations?.items, descriptor, missing);
@@ -356,6 +385,10 @@
       if (!page.cursor || cursors.has(page.cursor)) break;
       cursors.add(page.cursor);
       cursor = page.cursor;
+    }
+    if (apiProjects.length) {
+      state.apiProjects = apiProjects;
+      state.apiProjectsAt = Date.now();
     }
 
     // 仅在侧栏接口没有嵌入对话时补读，避免为所有项目重复发请求。
@@ -374,6 +407,82 @@
       }
       requests += 1;
     }
+  }
+
+  async function fetchApiProjects({ force = false } = {}) {
+    if (!force && state.apiProjects.length && Date.now() - state.apiProjectsAt < 60000) {
+      return state.apiProjects;
+    }
+    if (state.apiProjectsPromise) return state.apiProjectsPromise;
+    state.apiProjectsPromise = (async () => {
+      try {
+        if (!await getAccessToken()) return state.apiProjects;
+        const collected = [];
+        const seen = new Set();
+        const cursors = new Set();
+        let cursor = null;
+        for (let pageNumber = 0; pageNumber < 8; pageNumber += 1) {
+          const url = new URL(`${ORIGIN}/backend-api/gizmos/snorlax/sidebar`);
+          url.searchParams.set('owned_only', 'false');
+          url.searchParams.set('conversations_per_gizmo', '1');
+          if (cursor) url.searchParams.set('cursor', cursor);
+          const page = await readProjectJson(url);
+          if (!Array.isArray(page.items)) break;
+          for (const item of page.items) {
+            const parsed = extractApiProject(item);
+            if (!parsed || seen.has(parsed.id)) continue;
+            seen.add(parsed.id);
+            const entry = { id: parsed.id, gizmoId: parsed.id, name: parsed.name, key: `/g/${parsed.id}`, link: null };
+            collected.push(entry);
+            projectColor(parsed.name);
+            addProjectConversations(parsed.conversations?.items, { name: parsed.name, key: entry.key }, new Set());
+          }
+          if (!page.cursor || cursors.has(page.cursor)) break;
+          cursors.add(page.cursor);
+          cursor = page.cursor;
+        }
+        if (collected.length) {
+          state.apiProjects = collected;
+          state.apiProjectsAt = Date.now();
+        }
+      } catch {
+        // 静默失败：无登录会话或测试页环境下回退到侧栏 DOM 识别结果。
+      }
+      return state.apiProjects;
+    })().finally(() => {
+      state.apiProjectsPromise = null;
+    });
+    return state.apiProjectsPromise;
+  }
+
+  function mergeProjects(domProjects, apiProjects) {
+    const merged = [];
+    const byPath = new Map();
+    const byName = new Map();
+    const normalize = (name) => name.trim().normalize('NFKC').toLocaleLowerCase();
+    for (const item of domProjects) {
+      const path = projectPath(item.link);
+      const gizmoId = item.gizmoId || (path?.startsWith('/g/g-p-') ? path.slice(3) : null);
+      const entry = { ...item, gizmoId };
+      merged.push(entry);
+      if (path) byPath.set(path, entry);
+      byName.set(normalize(entry.name), entry);
+    }
+    for (const item of apiProjects) {
+      const path = item.key?.startsWith('/g/g-p-') ? item.key : null;
+      const norm = normalize(item.name);
+      const existing = (path && byPath.get(path)) || byName.get(norm);
+      if (existing) {
+        if (!existing.gizmoId && item.gizmoId) existing.gizmoId = item.gizmoId;
+        if (!existing.key?.startsWith('/g/g-p-') && path) existing.key = path;
+      } else {
+        const entry = { ...item };
+        merged.push(entry);
+        if (path) byPath.set(path, entry);
+        byName.set(norm, entry);
+      }
+    }
+    return merged;
   }
 
   function addProjectConversations(items, descriptor, missing) {
@@ -599,6 +708,7 @@
             if (action === 'archive') hideConversation(item.id);
             if (action === 'move' && !result.submitted) {
               state.projectById.set(item.id, { name: project.name, key: projectPath(project.link) || project.key });
+              scheduleDecorate();
             }
           } else {
             failures.push({ id: item.id, reason: result.reason || t('无法完成操作', 'Could not complete the operation') });
@@ -722,8 +832,17 @@
     if (!link || !link.isConnected) return { ok: false, reason: t('对话未显示在侧栏', 'The conversation is not visible in the sidebar') };
     const row = conversationRow(link);
     const snapshot = { id: item.id, row, parent: row.parentElement, href: link.href,
-      projectPath: projectPath(project.link) };
+      projectPath: projectPath(project.link) || (project.key?.startsWith('/g/g-p-') ? project.key : null) };
+    const gizmoId = project.gizmoId || (snapshot.projectPath?.startsWith('/g/g-p-') ? snapshot.projectPath.slice(3) : null);
+
+    // 唤醒悬停时才显示的更多菜单按钮。
+    for (const target of [row, link]) {
+      for (const type of ['pointerenter', 'mouseenter', 'mouseover']) {
+        target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+      }
+    }
     const menuButton = findMenuButton(link);
+    let menuFailure = null;
     if (menuButton) {
       const menusBefore = new Set([...document.querySelectorAll('[role="menu"]')].filter(isVisibleElement));
       const bodyChildrenBefore = new Set(document.body.children);
@@ -741,47 +860,61 @@
       }
       if (!option) {
         if (await waitForMove(snapshot, 8)) return { ok: true };
-        return { ok: false, reason: t(`“${item.title}”的菜单中没有“移至项目”；此对话可能不支持移动`, `The menu for “${item.title}” has no Move to project option`) };
+        menuFailure = t(`“${item.title}”的菜单中没有“移至项目”；此对话可能不支持移动`, `The menu for “${item.title}” has no Move to project option`);
+      } else {
+        option.dispatchEvent(new PointerEvent('pointermove', {
+          bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, isPrimary: true
+        }));
+        let matches = await waitForProjectChoices(project.name, 3);
+        if (!matches.length) {
+          option.click();
+          matches = await waitForProjectChoices(project.name);
+        }
+        if (matches.length !== 1) {
+          if (await waitForMove(snapshot, 8)) return { ok: true };
+          menuFailure = matches.length
+            ? t(`找到多个同名项目“${project.name}”，无法安全选择`, `Multiple projects are named “${project.name}”`)
+            : t(`移动菜单中未找到项目“${project.name}”`, `Could not find “${project.name}” in the move menu`);
+        } else {
+          matches[0].click();
+          if (await waitForMove(snapshot, 10)) return { ok: true };
+          // ChatGPT 有时只更新服务端状态，侧栏当前行不变；已点击目标项时不误报失败。
+          return { ok: true, submitted: true };
+        }
       }
-      option.dispatchEvent(new PointerEvent('pointermove', {
-        bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, isPrimary: true
-      }));
-      let matches = await waitForProjectChoices(project.name, 3);
-      if (!matches.length) {
-        option.click();
-        matches = await waitForProjectChoices(project.name);
-      }
-      if (matches.length !== 1) {
-        if (await waitForMove(snapshot, 8)) return { ok: true };
-        return { ok: false, reason: matches.length
-          ? t(`找到多个同名项目“${project.name}”，无法安全选择`, `Multiple projects are named “${project.name}”`)
-          : t(`移动菜单中未找到项目“${project.name}”`, `Could not find “${project.name}” in the move menu`) };
-      }
-      matches[0].click();
-      if (await waitForMove(snapshot, 10)) return { ok: true };
-      // ChatGPT 有时只更新服务端状态，侧栏当前行不变；已点击目标项时不误报失败。
-      return { ok: true, submitted: true };
     }
     const source = link.closest('[draggable="true"]');
-    const target = sidebarProjects().find((item) => item.key === project.key)?.link ||
-      (project.link.isConnected ? project.link : null);
-    if (!source || !target) return { ok: false, reason: t('未找到对话的更多菜单或可拖放的项目行', 'Could not find the conversation menu or a drop target') };
-    try {
-      dragToProject(source, target);
-      if (await waitForMove(snapshot)) return { ok: true };
-    } catch (error) {
-      console.warn('[GPT Batch Manager] drag failed', error);
+    const target = sidebarProjects().find((entry) => entry.key === project.key || entry.name === project.name)?.link ||
+      (project.link?.isConnected ? project.link : null);
+    if (source && target) {
+      try {
+        dragToProject(source, target);
+        if (await waitForMove(snapshot)) return { ok: true };
+      } catch (error) {
+        console.warn('[GPT Batch Manager] drag failed', error);
+      }
     }
-    return { ok: false, reason: t('未找到对话的更多菜单，拖放也未生效', 'Could not find the conversation menu, and dragging did not work') };
+    // 网页改版导致菜单或拖放不可用时，如果已从接口拿到项目 ID，尝试直接调用后端接口移入项目。
+    if (!menuButton && gizmoId) {
+      const apiResult = await updateConversation(item.id, { gizmo_id: gizmoId });
+      if (apiResult.ok) return { ok: true };
+      return { ok: false, stop: apiResult.stop, reason: apiResult.reason || menuFailure || t('移动失败', 'Move failed') };
+    }
+    if (menuFailure) return { ok: false, reason: menuFailure };
+    return { ok: false, reason: source && target
+      ? t('未找到对话的更多菜单，拖放也未生效', 'Could not find the conversation menu, and dragging did not work')
+      : t('未找到对话的更多菜单或可拖放的项目行', 'Could not find the conversation menu or a drop target') };
   }
 
   function sidebarProjects() {
     const root = state.sidebar || document;
-    const labels = [...root.querySelectorAll('span, div, h2, h3, [role="heading"]')]
+    const labels = [...root.querySelectorAll('span, div, h2, h3, button, [role="heading"]')]
       .filter((node) => node.children.length === 0 && !node.closest(SELECTOR));
-    const recentHeading = labels.find((node) => /^(最近|Recents|Recent)$/i.test(node.textContent.trim()));
+    const recentHeading = labels.find((node) => /^(最近|你的聊天|Recents|Recent|Your chats)$/i.test(node.textContent.trim()));
     const after = (node, marker) => Boolean(marker &&
       (marker.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const ignoredLabel = /^(项目|Projects|新建项目|New project|Create project|查看更多|Show more|See more|所有项目|All projects)$/i;
+
     const folderRows = [...root.querySelectorAll('[data-marquee-content="true"]')]
       .flatMap((title, index) => {
         if (title.closest(SELECTOR) || after(title, recentHeading)) return [];
@@ -801,44 +934,53 @@
       });
     const seen = new Set();
     const linked = [...root.querySelectorAll('a[href]')].flatMap((link) => {
+      if (after(link, recentHeading)) return [];
       const url = new URL(link.href);
-      if (url.origin !== ORIGIN || !/\/(?:g\/g-p-|project\/)/.test(url.pathname) || url.pathname.includes('/c/')) return [];
+      if (url.origin !== ORIGIN || !/\/(?:g\/g-p-|project\/|projects\/)/.test(url.pathname) || url.pathname.includes('/c/')) return [];
       const name = (link.innerText || link.getAttribute('aria-label') || link.title || '').replace(/\s+/g, ' ').trim();
-      if (!name || seen.has(url.pathname) || folderRows.some((item) => item.link.contains(link))) return [];
+      if (!name || ignoredLabel.test(name) || seen.has(url.pathname) || folderRows.some((item) => item.link.contains(link))) return [];
       seen.add(url.pathname);
-      return [{ name, link, key: url.pathname }];
+      const pathMatch = url.pathname.match(/^\/g\/(g-p-[^/]+)/);
+      return [{ name, link, key: pathMatch ? `/g/${pathMatch[1]}` : url.pathname, gizmoId: pathMatch?.[1] || null }];
     });
     if (folderRows.length || linked.length) return [...folderRows, ...linked];
 
     // ChatGPT 有时用按钮而不是项目链接；从侧栏“项目”标题附近寻找文件夹行。
-    const heading = [...root.querySelectorAll('span, div, h2, h3')]
+    const heading = [...root.querySelectorAll('span, div, h2, h3, button, [role="heading"]')]
       .filter((node) => /^(项目|Projects)$/i.test(node.textContent?.trim() || '') && node.offsetParent !== null)
       .sort((a, b) => a.querySelectorAll('*').length - b.querySelectorAll('*').length)
       .find((node) => node.getBoundingClientRect().left < 420);
     if (!heading) return [];
     const selector = 'a, button, [role="link"], [role="button"], [data-sidebar-item="true"]';
-    for (let section = heading.parentElement, depth = 0; section && depth < 5; section = section.parentElement, depth += 1) {
+    for (let section = heading.parentElement, depth = 0; section && depth < 8; section = section.parentElement, depth += 1) {
       const nodes = [...section.querySelectorAll(selector)].filter((node) => {
         if (node === heading || node.contains(heading) || !(heading.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
         if (after(node, recentHeading)) return false;
-        if (node.closest('.gbm-toolbar, .gbm-project-picker') || node.querySelector('a[href*="/c/"], .gbm-checkbox')) return false;
+        if (node.closest('.gbm-toolbar, .gbm-project-picker') || node.closest(SELECTOR) || node.querySelector('a[href*="/c/"], .gbm-checkbox')) return false;
         const name = (node.innerText || node.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
-        if (!name || /^(项目|Projects|新建项目|New project|查看更多|Show more)$/i.test(name)) return false;
-        return Boolean(node.querySelector('svg') || /project|gizmo/i.test(node.getAttribute('data-testid') || ''));
+        if (!name || name.length > 80 || ignoredLabel.test(name)) return false;
+        return Boolean(node.querySelector('svg') || /project|gizmo|folder/i.test(node.getAttribute('data-testid') || ''));
       });
       const leafNodes = nodes.filter((node) => !nodes.some((other) => other !== node && node.contains(other)));
-      if (leafNodes.length) return leafNodes.map((link, index) => ({
-        name: (link.innerText || link.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim(),
-        link,
-        key: `row:${index}`
-      }));
+      if (leafNodes.length) {
+        const seenNames = new Set();
+        return leafNodes.flatMap((link, index) => {
+          const name = (link.innerText || link.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+          if (!name || seenNames.has(name)) return [];
+          seenNames.add(name);
+          return [{ name, link, key: projectPath(link) || `row:${index}` }];
+        });
+      }
+      if (section === root) break;
     }
     return [];
   }
 
   function chooseProject() {
-    const projects = sidebarProjects();
+    let projects = mergeProjects(sidebarProjects(), state.apiProjects);
     return new Promise((resolve) => {
+      let closed = false;
+      let buttons = [];
       const overlay = document.createElement('div');
       overlay.className = 'gbm-project-picker';
       overlay.setAttribute('role', 'dialog');
@@ -861,49 +1003,71 @@
       searchWrap.innerHTML = '<svg class="gbm-project-picker__search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>';
       const search = document.createElement('input');
       search.type = 'search';
-      search.placeholder = t('搜索左侧项目', 'Search sidebar projects');
+      search.placeholder = t('搜索项目', 'Search projects');
       search.setAttribute('aria-label', t('搜索项目', 'Search projects'));
       searchWrap.appendChild(search);
 
       const list = document.createElement('div');
       list.className = 'gbm-project-picker__list';
-      if (!projects.length) {
-        const empty = document.createElement('p');
-        empty.textContent = t('未识别到左侧项目。请展开“项目”列表并刷新 ChatGPT 页面后重试。', 'No sidebar projects found. Expand Projects, refresh ChatGPT, and try again.');
-        list.appendChild(empty);
-        search.disabled = true;
-      }
-      const buttons = projects.map((project) => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        const dot = document.createElement('span');
-        dot.className = 'gbm-project-dot';
-        dot.style.setProperty('--gbm-tag-h', String(projectColor(project.name)));
-        dot.setAttribute('aria-hidden', 'true');
-        const label = document.createElement('span');
-        label.textContent = project.name;
-        button.append(dot, label);
-        button.addEventListener('click', () => finish(project));
-        list.appendChild(button);
-        return { button, project };
-      });
       const footer = document.createElement('div');
       footer.className = 'gbm-project-picker__footer';
       const cancel = document.createElement('button');
       cancel.type = 'button';
       cancel.className = 'gbm-project-picker__cancel';
-      cancel.textContent = projects.length ? t('取消', 'Cancel') : t('关闭', 'Close');
       cancel.addEventListener('click', () => finish(null));
       footer.appendChild(cancel);
-      search.addEventListener('input', () => {
+
+      function filterButtons() {
         const query = search.value.trim().toLocaleLowerCase();
         buttons.forEach(({ button, project }) => {
           button.hidden = !project.name.toLocaleLowerCase().includes(query);
         });
-      });
+      }
+
+      function renderList({ loading = false } = {}) {
+        list.replaceChildren();
+        buttons = [];
+        if (loading && !projects.length) {
+          const hint = document.createElement('p');
+          hint.textContent = t('正在读取项目列表…', 'Loading projects…');
+          list.appendChild(hint);
+          search.disabled = true;
+          cancel.textContent = t('取消', 'Cancel');
+          return;
+        }
+        if (!projects.length) {
+          const empty = document.createElement('p');
+          empty.textContent = t('未识别到项目。请展开左侧“项目”列表或刷新 ChatGPT 页面后重试。', 'No projects found. Expand Projects in the sidebar or refresh ChatGPT and try again.');
+          list.appendChild(empty);
+          search.disabled = true;
+          cancel.textContent = t('关闭', 'Close');
+          return;
+        }
+        search.disabled = false;
+        cancel.textContent = t('取消', 'Cancel');
+        buttons = projects.map((project) => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          const dot = document.createElement('span');
+          dot.className = 'gbm-project-dot';
+          dot.style.setProperty('--gbm-tag-h', String(projectColor(project.name)));
+          dot.setAttribute('aria-hidden', 'true');
+          const label = document.createElement('span');
+          label.textContent = project.name;
+          button.append(dot, label);
+          button.addEventListener('click', () => finish(project));
+          list.appendChild(button);
+          return { button, project };
+        });
+        filterButtons();
+      }
+
+      search.addEventListener('input', filterButtons);
       overlay.addEventListener('click', (event) => { if (event.target === overlay) finish(null); });
       const onKeydown = (event) => { if (event.key === 'Escape') finish(null); };
       function finish(project) {
+        if (closed) return;
+        closed = true;
         document.removeEventListener('keydown', onKeydown, true);
         overlay.remove();
         resolve({ project, reason: projects.length
@@ -914,8 +1078,22 @@
       panel.append(header, searchWrap, list, footer);
       overlay.appendChild(panel);
       document.body.appendChild(overlay);
+
+      const shouldFetch = !state.apiProjects.length || Date.now() - state.apiProjectsAt >= 60000;
+      renderList({ loading: !projects.length && shouldFetch });
       if (projects.length) search.focus();
       else cancel.focus();
+
+      if (shouldFetch) {
+        void fetchApiProjects().then((apiList) => {
+          if (closed) return;
+          const next = mergeProjects(sidebarProjects(), apiList);
+          const hadProjects = projects.length > 0;
+          projects = next;
+          renderList({ loading: false });
+          if (!hadProjects && projects.length) search.focus();
+        });
+      }
     });
   }
 
@@ -1038,7 +1216,7 @@
       if (node.matches('nav, aside')) break;
       if (node.querySelectorAll(SELECTOR).length > 1) break;
       const buttons = [...node.querySelectorAll('button')]
-        .filter((button) => isVisibleElement(button) && !link.contains(button) && !state.toolbar?.contains(button));
+        .filter((button) => isVisibleElement(button) && !button.classList.contains('gbm-checkbox') && !state.toolbar?.contains(button));
       const labeled = buttons.find((button) => {
         const label = `${button.getAttribute('aria-label') || ''} ${button.title || ''} ${button.dataset.testid || ''}`.toLowerCase();
         return /more|option|menu|更多|选项|菜单/.test(label);
@@ -1061,7 +1239,7 @@
     const labels = {
       delete: ['删除', 'delete'],
       archive: ['归档', 'archive'],
-      move: ['移至项目', '移动到项目', '移动', 'move to project', 'move']
+      move: ['移至项目', '移动到项目', '移入项目', '添加到项目', '移动', 'move to project', 'add to project', 'move']
     }[action] || [];
     const allMenus = [...document.querySelectorAll('[role="menu"]')].filter(isVisibleElement);
     const menus = allMenus.filter((menu) => !excludeMenus?.has(menu));
@@ -1087,12 +1265,12 @@
 
   function projectChoiceName(node) {
     const name = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
-    if (!name || /^(移动到项目|move to project|新建项目|create project|new project|取消|cancel|搜索|search)$/i.test(name)) return null;
+    if (!name || /^(移动到项目|移至项目|移入项目|添加到项目|move to project|add to project|新建项目|新项目|create project|new project|取消|cancel|搜索|search)$/i.test(name)) return null;
     return name;
   }
 
   function projectChoices() {
-    const roots = [...document.querySelectorAll('[role="menu"], [role="listbox"], [role="dialog"]')]
+    const roots = [...document.querySelectorAll('[role="menu"], [role="listbox"], [role="dialog"], [data-radix-popper-content-wrapper], [data-floating-ui-portal]')]
       .filter((root) => isVisibleElement(root) && !state.toolbar?.contains(root));
     // ChatGPT 的项目弹窗也可能是挂在 body 下、没有 ARIA role 的 portal。
     if (state.sidebar) roots.push(...[...document.body.children].filter((root) =>

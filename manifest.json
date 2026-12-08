@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "GPT Batch Manager",
-  "version": "0.2.29",
+  "version": "0.2.30",
   "permissions": ["storage"],
   "description": "Lightweight batch management for ChatGPT conversations.",
   "icons": {

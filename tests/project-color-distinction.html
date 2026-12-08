@@ -3,9 +3,12 @@
 <title>Nearby project colors remain distinguishable</title>
 <nav id="sidebar">
   <div class="group/folder-row"><span data-marquee-content="true">项目涉及的基础知识点</span></div>
-  <div data-sidebar-item="true"><a href="/c/knowledge">WebSocket区别与场景</a></div>
+  <div id="folder-knowledge" data-sidebar-item="true"><a href="/c/knowledge">WebSocket区别与场景</a></div>
   <div class="group/folder-row"><span data-marquee-content="true">bitehouse</span></div>
-  <div data-sidebar-item="true"><a href="/c/bitehouse">定位WebSocket架构</a></div>
+  <div id="folder-bitehouse" data-sidebar-item="true"><a href="/c/bitehouse">定位WebSocket架构</a></div>
+  <div>最近</div>
+  <div id="recent-knowledge" data-sidebar-item="true"><a href="/c/knowledge">WebSocket区别与场景</a></div>
+  <div id="recent-bitehouse" data-sidebar-item="true"><a href="/c/bitehouse">定位WebSocket架构</a></div>
 </nav>
 <div id="result">PENDING</div>
 <script>
@@ -22,12 +25,18 @@
 <script src="../content.js"></script>
 <script>
   setTimeout(() => {
-    const tags = [...document.querySelectorAll('.gbm-project-tag')];
+    const folderClean = !document.querySelector('#folder-knowledge .gbm-project-tag') &&
+      !document.querySelector('#folder-bitehouse .gbm-project-tag');
+    const tags = [
+      document.querySelector('#recent-knowledge .gbm-project-tag'),
+      document.querySelector('#recent-bitehouse .gbm-project-tag')
+    ];
     const rgb = (tag) => getComputedStyle(tag).backgroundColor.match(/\d+/g).slice(0, 3).map(Number);
     const first = tags[0] && rgb(tags[0]);
     const second = tags[1] && rgb(tags[1]);
     const separation = first && second && Math.hypot(...first.map((value, index) => value - second[index]));
-    document.getElementById('result').textContent = tags[0]?.textContent === '项目涉及的基础知识点' &&
+    document.getElementById('result').textContent = folderClean &&
+      tags[0]?.textContent === '项目涉及的基础知识点' &&
       tags[1]?.textContent === 'bitehouse' && separation > 65
       ? 'GBM_TEST_PASS_DISTINCT_COLORS' : `FAIL: nearby project colors ${separation}`;
   }, 350);

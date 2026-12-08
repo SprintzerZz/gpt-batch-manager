@@ -31,10 +31,10 @@
 <script src="../content.js"></script>
 <script>
   setTimeout(() => {
-    const first = document.querySelector('#project-chat .gbm-project-tag');
-    const color = first?.style.backgroundColor;
-    const initiallySafe = first?.textContent === '旧项目' &&
-      document.querySelector('#recent-copy .gbm-project-tag')?.textContent === '旧项目' &&
+    const recentFirst = document.querySelector('#recent-copy .gbm-project-tag');
+    const color = recentFirst?.style.backgroundColor;
+    const initiallySafe = !document.querySelector('#project-chat .gbm-project-tag') &&
+      recentFirst?.textContent === '旧项目' &&
       !document.querySelector('#unfiled .gbm-project-tag');
     if (replace) {
       document.getElementById('project-row').outerHTML =
@@ -43,9 +43,10 @@
       document.querySelector('#project-row [data-marquee-content]').firstChild.data = '新项目';
     }
     setTimeout(() => {
-      const tags = ['#project-chat', '#recent-copy', '#api-chat']
+      const tags = ['#recent-copy', '#api-chat']
         .map((selector) => document.querySelector(`${selector} .gbm-project-tag`));
-      const correct = initiallySafe && tags.every((tag) => tag?.textContent === '新项目' &&
+      const correct = initiallySafe && !document.querySelector('#project-chat .gbm-project-tag') &&
+        tags.every((tag) => tag?.textContent === '新项目' &&
         tag.style.backgroundColor === color) &&
         !document.querySelector('#unfiled .gbm-project-tag');
       document.getElementById('result').textContent = correct

@@ -1,0 +1,99 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>API project discovery fallback for redesigned sidebar</title>
+<nav id="sidebar">
+  <div>项目</div>
+  <!-- 模拟网页改版后侧栏项目不再有旧版 DOM 类名或链接 -->
+  <div class="redesigned-folder"><span>多agent工具</span></div>
+  <div id="folder-chat" data-sidebar-item="true"><a href="/c/in-folder">Folder chat</a></div>
+  <div class="redesigned-folder"><span>网络</span></div>
+  <div id="folder-net-chat" data-sidebar-item="true"><a href="/c/in-net">Net chat</a></div>
+  <div>最近</div>
+  <div id="recent-chat" data-sidebar-item="true"><a href="/c/recent-one">Recent chat</a></div>
+</nav>
+<div id="result">PENDING</div>
+<script>
+  const mode = new URLSearchParams(location.search).get('mode') || 'menu';
+  const patchCalls = [];
+  if (mode === 'menu') {
+    const row = document.getElementById('recent-chat');
+    const menuBtn = document.createElement('button');
+    menuBtn.type = 'button';
+    menuBtn.setAttribute('aria-label', '更多选项');
+    menuBtn.textContent = '•••';
+    menuBtn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      document.querySelectorAll('[role="menu"]').forEach((m) => m.remove());
+      const menu = document.createElement('div');
+      menu.setAttribute('role', 'menu');
+      const move = document.createElement('button');
+      move.type = 'button';
+      move.setAttribute('role', 'menuitem');
+      move.textContent = '移至项目';
+      move.addEventListener('click', () => {
+        menu.replaceChildren();
+        const dest = document.createElement('button');
+        dest.type = 'button';
+        dest.setAttribute('role', 'menuitem');
+        dest.textContent = '网络';
+        dest.addEventListener('click', () => { row.remove(); menu.remove(); });
+        menu.appendChild(dest);
+      });
+      menu.appendChild(move);
+      document.body.appendChild(menu);
+    });
+    // 模拟新版把菜单按钮放进 <a> 内部
+    row.querySelector('a').appendChild(menuBtn);
+  }
+  window.fetch = async (input, options = {}) => {
+    const url = new URL(input.toString(), location.href);
+    const json = (value) => new Response(JSON.stringify(value), {
+      status: 200, headers: { 'Content-Type': 'application/json' }
+    });
+    if (url.pathname === '/api/auth/session') return json({ accessToken: 'test-token' });
+    if (url.pathname.endsWith('/gizmos/snorlax/sidebar')) {
+      return json({
+        items: [
+          { gizmo: { gizmo: { id: 'g-p-agent', display: { name: '多agent工具' } }, conversations: { items: [{ id: 'in-folder' }] } } },
+          { gizmo: { gizmo: { id: 'g-p-net', display: { name: '网络' } }, conversations: { items: [{ id: 'recent-one' }] } } }
+        ],
+        cursor: null
+      });
+    }
+    if (options.method === 'PATCH' && url.pathname.endsWith('/conversation/recent-one')) {
+      patchCalls.push(JSON.parse(options.body));
+      return json({ success: true });
+    }
+    return new Response('{}', { status: 404 });
+  };
+</script>
+<link rel="stylesheet" href="../styles.css">
+<script src="../content.js"></script>
+<script>
+  setTimeout(() => {
+    const folderClean = !document.querySelector('#folder-chat .gbm-project-tag') &&
+      !document.querySelector('#folder-net-chat .gbm-project-tag');
+    document.querySelector('#recent-chat .gbm-checkbox')?.click();
+    document.querySelector('[data-gbm-action="move"]')?.click();
+    setTimeout(() => {
+      const buttons = [...document.querySelectorAll('.gbm-project-picker__list button')];
+      const names = buttons.map((b) => b.textContent.trim());
+      const netBtn = buttons.find((b) => b.textContent.trim() === '网络');
+      if (!netBtn) {
+        document.getElementById('result').textContent = `FAIL: picker missing projects ${JSON.stringify(names)}`;
+        return;
+      }
+      netBtn.click();
+      setTimeout(() => {
+        const status = document.querySelector('.gbm-status')?.textContent || '';
+        const ok = mode === 'api'
+          ? folderClean && patchCalls.length === 1 && patchCalls[0].gizmo_id === 'g-p-net' && status.includes('移动成功 1/1')
+          : folderClean && !document.getElementById('recent-chat') && status.includes('移动成功 1/1');
+        document.getElementById('result').textContent = ok
+          ? 'GBM_TEST_PASS_API_FALLBACK'
+          : `FAIL: mode=${mode} status=${status} patches=${JSON.stringify(patchCalls)} folderClean=${folderClean}`;
+      }, 1500);
+    }, 300);
+  }, 300);
+</script>
