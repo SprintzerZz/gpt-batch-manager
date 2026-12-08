@@ -20,6 +20,11 @@
 
 GPT Batch Manager 是一款轻量的 Chrome / Edge 扩展。在 ChatGPT 侧栏勾选多条对话，即可批量归档、删除、移动到项目或导出列表。
 
+### v0.2.31 更新内容
+
+- **新增「文件夹内显示标签」开关**：在扩展设置弹窗中新增可选项（默认关闭，仅在「最近」区域显示项目标签），开启后展开的项目目录内也会实时显示并自动补全对应项目标签，偏好设置自动保存并同步到已打开的 ChatGPT 标签页。
+- **界面工艺精修（Unslop Polish）**：统一 4px 间距网格与嵌套圆角、移除多余光晕与彩色外发光、统一 16px / 1.5px 线性图标与字重层级，并将版本号与选中计数改为克制的等宽数字呈现。
+
 ### v0.2.30 更新内容
 
 - **修复新版 ChatGPT 移动目录识别失效**：移动弹窗升级为「侧栏 DOM + 后端项目接口」双引擎识别并自动合并去重，即使网页侧栏改版或目录处于折叠状态，也能完整列出全部目标项目；同时加固了对话菜单按钮探测、悬停触发与后端接口移动兜底。
@@ -67,6 +72,11 @@ Chrome 用户可直接从 [Chrome 网上应用店](https://chromewebstore.google
 ## English
 
 GPT Batch Manager is a lightweight Chrome and Edge extension for organizing ChatGPT conversations. Select multiple chats directly in the sidebar to archive or delete them, move them to a project, or export a list.
+
+### What's New in v0.2.31
+
+- **Optional folder tag visibility toggle**: Added a **Show tags in folders** option in the extension popup (off by default, showing tags only under Recents). Turning it on immediately displays and resolves project tags inside expanded project folders as well, synced live to open ChatGPT tabs.
+- **UI craft polish**: Standardized 4px spacing and nested radii across the popup, floating dock, and project picker; removed decorative glows and colored shadows; unified all line icons to 16px / 1.5 stroke; and refined typography, contrast, and motion timing.
 
 ### What's New in v0.2.30
 

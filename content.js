@@ -4,6 +4,7 @@
   let language = 'zh-CN';
   let uiStyle = 'retro';
   let uiAccent = 'paper';
+  let showFolderTags = false;
   const RETRO_ACCENTS = ['paper', 'mac', 'amber'];
   const MODERN_ACCENTS = ['mono', 'blue', 'indigo'];
   const t = (chinese, english) => language === 'en' ? english : chinese;
@@ -67,13 +68,13 @@
         <div class="gbm-toolbar__top">
           <label class="gbm-select-all"><input type="checkbox" data-gbm-select-all> <span data-gbm-select-label></span></label>
           <span class="gbm-count"></span>
-          <button class="gbm-close" type="button" aria-label="Close"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          <button class="gbm-close" type="button" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
         <div class="gbm-actions">
-          <button type="button" data-gbm-action="archive"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg><span data-gbm-action-label></span></button>
-          <button type="button" data-gbm-action="move"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="m15 13-3 3-3-3"/></svg><span data-gbm-action-label></span></button>
-          <button type="button" data-gbm-action="export"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg><span data-gbm-action-label></span></button>
-          <button type="button" class="gbm-danger" data-gbm-action="delete"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg><span data-gbm-action-label></span></button>
+          <button type="button" data-gbm-action="archive"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg><span data-gbm-action-label></span></button>
+          <button type="button" data-gbm-action="move"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="m15 13-3 3-3-3"/></svg><span data-gbm-action-label></span></button>
+          <button type="button" data-gbm-action="export"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg><span data-gbm-action-label></span></button>
+          <button type="button" class="gbm-danger" data-gbm-action="delete"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg><span data-gbm-action-label></span></button>
         </div>
         <div class="gbm-status" role="status" aria-live="polite"></div>
       </div>`;
@@ -158,8 +159,10 @@
         conversationRow(link).classList.add('gbm-hidden');
         return;
       }
-      // 项目目录内的对话统一不显示标签，仅在“最近”区域显示项目标签。
-      const tagProject = recentLinks.has(link) ? (directProjects.get(link) || state.projectById.get(id)) : null;
+      // 默认仅在“最近”区域显示项目标签；开启设置后项目目录内也显示标签。
+      const tagProject = (showFolderTags || recentLinks.has(link))
+        ? (directProjects.get(link) || state.projectById.get(id))
+        : null;
       updateProjectTag(link, tagProject);
       const existingBox = link.querySelector('.gbm-checkbox');
       if (link.dataset.gbmReady && existingBox) {
@@ -187,7 +190,7 @@
       link.prepend(box);
     });
     refresh();
-    scheduleProjectLookup(recentLinks);
+    scheduleProjectLookup(showFolderTags ? links : recentLinks);
   }
 
   function syncProjectNames(projects) {
@@ -1000,7 +1003,7 @@
 
       const searchWrap = document.createElement('div');
       searchWrap.className = 'gbm-project-picker__search-wrap';
-      searchWrap.innerHTML = '<svg class="gbm-project-picker__search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>';
+      searchWrap.innerHTML = '<svg class="gbm-project-picker__search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>';
       const search = document.createElement('input');
       search.type = 'search';
       search.placeholder = t('搜索项目', 'Search projects');
@@ -1299,7 +1302,7 @@
   function notify(message) {
     const toast = document.createElement('div');
     toast.className = 'gbm-toast';
-    toast.innerHTML = '<span class="gbm-toast__icon" aria-hidden="true"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>';
+    toast.innerHTML = '<span class="gbm-toast__icon" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>';
     const text = document.createElement('span');
     text.textContent = message;
     toast.appendChild(text);
@@ -1383,6 +1386,13 @@
     document.documentElement.dataset.gbmAccent = uiAccent;
   }
 
+  function applyTagPreference(nextShow) {
+    const normalized = Boolean(nextShow);
+    if (normalized === showFolderTags) return;
+    showFolderTags = normalized;
+    if (state.sidebar?.isConnected) scheduleDecorate();
+  }
+
   function init() {
     applyAppearance(uiStyle, uiAccent);
     syncColorScheme();
@@ -1403,6 +1413,9 @@
         if (patch.uiStyle !== undefined || patch.uiAccent !== undefined) {
           applyAppearance(patch.uiStyle, patch.uiAccent);
         }
+        if (patch.showFolderTags !== undefined) {
+          applyTagPreference(patch.showFolderTags);
+        }
       };
       storage.onChanged.addListener((changes, area) => {
         if (area !== 'local') return;
@@ -1410,6 +1423,7 @@
         if (changes.language) patch.language = changes.language.newValue;
         if (changes.uiStyle) patch.uiStyle = changes.uiStyle.newValue;
         if (changes.uiAccent) patch.uiAccent = changes.uiAccent.newValue;
+        if (changes.showFolderTags) patch.showFolderTags = changes.showFolderTags.newValue;
         if (Object.keys(patch).length) receiveSettings(patch);
       });
       chrome.runtime?.onMessage?.addListener((message, sender, respond) => {
@@ -1419,12 +1433,13 @@
           respond({ ok: true, language });
         } else if (message?.type === 'gbm:set-settings') {
           receiveSettings(message);
-          respond({ ok: true, language, uiStyle, uiAccent });
+          respond({ ok: true, language, uiStyle, uiAccent, showFolderTags });
         }
       });
-      storage.local.get(['language', 'uiStyle', 'uiAccent']).then((stored) => {
+      storage.local.get(['language', 'uiStyle', 'uiAccent', 'showFolderTags']).then((stored) => {
         if (!changed) {
           applyAppearance(stored.uiStyle, stored.uiAccent);
+          applyTagPreference(stored.showFolderTags);
           applyLanguage(stored.language);
         }
       }).catch(() => {});

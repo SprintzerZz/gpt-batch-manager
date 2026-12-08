@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Folder tag visibility toggle test</title>
+<nav id="sidebar">
+  <div>项目</div>
+  <div class="group/folder-row"><span data-marquee-content="true">Alpha</span></div>
+  <div id="folder-chat" data-sidebar-item="true"><a href="/c/one">First chat</a></div>
+  <div>最近</div>
+  <div id="recent-chat" data-sidebar-item="true"><a href="/c/one">First chat recent</a></div>
+</nav>
+<div id="result">PENDING</div>
+<script>
+  const messageListeners = [];
+  window.chrome = {
+    runtime: {
+      id: 'test-ext',
+      onMessage: { addListener: (fn) => messageListeners.push(fn) }
+    },
+    storage: {
+      local: { get: async () => ({ showFolderTags: false }) },
+      onChanged: { addListener: () => {} }
+    }
+  };
+</script>
+<link rel="stylesheet" href="../styles.css">
+<script src="../content.js"></script>
+<script>
+  setTimeout(() => {
+    const initialHidden = !document.querySelector('#folder-chat .gbm-project-tag') &&
+      document.querySelector('#recent-chat .gbm-project-tag')?.textContent === 'Alpha';
+    messageListeners.forEach((fn) => fn({ type: 'gbm:set-settings', showFolderTags: true }, { id: 'test-ext' }, () => {}));
+    setTimeout(() => {
+      const shownInFolder = document.querySelector('#folder-chat .gbm-project-tag')?.textContent === 'Alpha' &&
+        document.querySelector('#recent-chat .gbm-project-tag')?.textContent === 'Alpha';
+      messageListeners.forEach((fn) => fn({ type: 'gbm:set-settings', showFolderTags: false }, { id: 'test-ext' }, () => {}));
+      setTimeout(() => {
+        const hiddenAgain = !document.querySelector('#folder-chat .gbm-project-tag') &&
+          document.querySelector('#recent-chat .gbm-project-tag')?.textContent === 'Alpha';
+        document.getElementById('result').textContent = initialHidden && shownInFolder && hiddenAgain
+          ? 'GBM_TEST_PASS_FOLDER_TOGGLE'
+          : `FAIL: initial=${initialHidden} shown=${shownInFolder} hiddenAgain=${hiddenAgain}`;
+      }, 200);
+    }, 200);
+  }, 250);
+</script>

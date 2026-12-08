@@ -2,6 +2,8 @@
 
 const styleGroup = document.getElementById('style-group');
 const accentGroup = document.getElementById('accent-group');
+const displayGroup = document.getElementById('display-group');
+const folderTagsInput = document.getElementById('show-folder-tags');
 const languageGroup = document.getElementById('language');
 const statusEl = document.getElementById('status');
 
@@ -12,7 +14,8 @@ let saved = {
   language: 'zh-CN',
   uiStyle: 'retro',
   retroAccent: 'paper',
-  modernAccent: 'mono'
+  modernAccent: 'mono',
+  showFolderTags: false
 };
 
 function activeAccent(settings = saved) {
@@ -31,13 +34,15 @@ function normalizeSettings(raw = {}) {
     language: raw.language === 'en' ? 'en' : 'zh-CN',
     uiStyle,
     retroAccent,
-    modernAccent
+    modernAccent,
+    showFolderTags: Boolean(raw.showFolderTags)
   };
 }
 
 function setControlsDisabled(disabled) {
   styleGroup.disabled = disabled;
   accentGroup.disabled = disabled;
+  displayGroup.disabled = disabled;
   languageGroup.disabled = disabled;
 }
 
@@ -69,11 +74,18 @@ function render() {
   document.getElementById('accent-blue-label').textContent = en ? 'Tech Blue' : '科技蓝';
   document.getElementById('accent-indigo-label').textContent = en ? 'Indigo' : '静谧紫';
 
+  document.getElementById('display-title').textContent = en ? 'Project tags' : '标签显示';
+  document.getElementById('folder-tags-label').textContent = en ? 'Show tags in folders' : '文件夹内显示标签';
+  document.getElementById('folder-tags-sub').textContent = en
+    ? 'Also show tags inside expanded projects'
+    : '项目目录展开后的子对话也显示标签';
+
   document.getElementById('language-title').textContent = en ? 'Interface language' : '界面语言';
 
   styleGroup.querySelector(`input[value="${saved.uiStyle}"]`).checked = true;
   accentGroup.querySelector(`input[name="retroAccent"][value="${saved.retroAccent}"]`).checked = true;
   accentGroup.querySelector(`input[name="modernAccent"][value="${saved.modernAccent}"]`).checked = true;
+  folderTagsInput.checked = saved.showFolderTags;
   languageGroup.querySelector(`input[value="${saved.language}"]`).checked = true;
 }
 
@@ -85,7 +97,8 @@ async function applyToCurrentTab(settings) {
       type: 'gbm:set-settings',
       language: settings.language,
       uiStyle: settings.uiStyle,
-      uiAccent: activeAccent(settings)
+      uiAccent: activeAccent(settings),
+      showFolderTags: settings.showFolderTags
     });
     return Boolean(result?.ok || result?.language === settings.language);
   } catch {
@@ -103,19 +116,20 @@ async function handleSettingChange(patch) {
       uiStyle: next.uiStyle,
       uiAccent: activeAccent(next),
       retroAccent: next.retroAccent,
-      modernAccent: next.modernAccent
+      modernAccent: next.modernAccent,
+      showFolderTags: next.showFolderTags
     });
     saved = next;
     render();
     const applied = await applyToCurrentTab(saved);
     statusEl.textContent = saved.language === 'en'
-      ? applied ? 'Applied to this tab.' : 'Saved. Refresh ChatGPT if it is already open.'
-      : applied ? '已应用到当前标签页。' : '已保存。如已打开 ChatGPT，请刷新页面。';
+      ? applied ? 'Applied to this tab' : 'Saved — refresh ChatGPT if it is open'
+      : applied ? '已应用到当前标签页' : '已保存，如已打开 ChatGPT 请刷新页面';
   } catch {
     render();
     statusEl.textContent = saved.language === 'en'
-      ? 'Could not save. Try again.'
-      : '保存失败，请重试。';
+      ? 'Could not save — try again'
+      : '保存失败，请重试';
   } finally {
     setControlsDisabled(false);
   }
@@ -130,6 +144,10 @@ accentGroup.addEventListener('change', ({ target }) => {
   else if (target.name === 'modernAccent') void handleSettingChange({ modernAccent: target.value });
 });
 
+displayGroup.addEventListener('change', ({ target }) => {
+  if (target.name === 'showFolderTags') void handleSettingChange({ showFolderTags: target.checked });
+});
+
 languageGroup.addEventListener('change', ({ target }) => {
   if (target.name === 'language') void handleSettingChange({ language: target.value });
 });
@@ -137,18 +155,18 @@ languageGroup.addEventListener('change', ({ target }) => {
 async function init() {
   try {
     const stored = await chrome.storage.local.get([
-      'language', 'uiStyle', 'uiAccent', 'retroAccent', 'modernAccent'
+      'language', 'uiStyle', 'uiAccent', 'retroAccent', 'modernAccent', 'showFolderTags'
     ]);
     saved = normalizeSettings(stored);
     render();
     if (!await applyToCurrentTab(saved)) {
       statusEl.textContent = saved.language === 'en'
-        ? 'Refresh ChatGPT if it is already open.'
-        : '如已打开 ChatGPT，请刷新页面。';
+        ? 'Refresh ChatGPT if it is open'
+        : '如已打开 ChatGPT，请刷新页面';
     }
     setControlsDisabled(false);
   } catch {
-    statusEl.textContent = '无法读取设置 / Could not load settings.';
+    statusEl.textContent = '无法读取设置 / Could not load settings';
   }
 }
 
