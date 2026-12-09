@@ -18,6 +18,8 @@
 
 ## 中文
 
+正式发布 GitHub Release 时，请附上 `gpt-batch-manager-v<版本号>.zip`。版本号须与标签和 ZIP 内的 `manifest.json` 一致。Chrome Web Store 工作流会上传并送审，审核通过后在商店后台手动发布。在 Actions 中手动运行该工作流只检查商店访问权限。
+
 GPT Batch Manager 是一款轻量的 Chrome / Edge 扩展。在 ChatGPT 侧栏勾选多条对话，即可批量归档、删除、移动到项目或导出列表。
 
 ### v0.2.34 更新内容
@@ -86,6 +88,8 @@ Chrome 用户可直接从 [Chrome 网上应用店](https://chromewebstore.google
 扩展使用当前 ChatGPT 登录状态，无需另行注册。对话数据不会发送到开发者服务器。[隐私政策](PRIVACY.md)
 
 ## English
+
+Attach `gpt-batch-manager-v<version>.zip` to a published GitHub release. The version must match the tag and the ZIP's `manifest.json`. The Chrome Web Store workflow uploads the package and submits it for review. After approval, publish it from the store dashboard. Running the workflow manually only checks store access.
 
 GPT Batch Manager is a lightweight Chrome and Edge extension for organizing ChatGPT conversations. Select multiple chats directly in the sidebar to archive or delete them, move them to a project, or export a list.
 

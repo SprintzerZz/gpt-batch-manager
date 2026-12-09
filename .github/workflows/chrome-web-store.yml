@@ -1,0 +1,74 @@
+name: Chrome Web Store
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: chrome-web-store
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  submit:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ITEM: publishers/ac680d24-af3d-4f43-8337-43b4790050b2/items/helnomgghmpdbdpofklcpcidaijbceag
+      API: https://chromewebstore.googleapis.com
+    steps:
+      - name: Download and verify release package
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          package="gpt-batch-manager-$TAG.zip"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$package"
+          test "$(unzip -p "$package" manifest.json | jq -er '.version')" = "${TAG#v}"
+          mv "$package" extension.zip
+
+      - id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.CWS_WIF_PROVIDER }}
+          service_account: gpt-batch-publisher@braided-voyage-517208-e8.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/chromewebstore
+          create_credentials_file: false
+
+      - name: Verify shop access or submit release for review
+        env:
+          CWS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          api() {
+            curl --silent --show-error --fail-with-body --max-time 45 \
+              -H "Authorization: Bearer $CWS_TOKEN" "$@"
+          }
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            api "$API/v2/$ITEM:fetchStatus" | jq -e --arg item "$ITEM" '.name == $item'
+            exit
+          fi
+
+          upload=$(api -X POST -H 'Content-Type: application/zip' \
+            --data-binary @extension.zip "$API/upload/v2/$ITEM:upload")
+          state=$(jq -er '.uploadState' <<< "$upload")
+          for attempt in {1..24}; do
+            [[ "$state" == IN_PROGRESS ]] || break
+            sleep 5
+            state=$(api "$API/v2/$ITEM:fetchStatus" | jq -er '.lastAsyncUploadState')
+          done
+          if [[ "$state" != SUCCEEDED ]]; then
+            echo "Chrome Web Store upload did not succeed: $state" >&2
+            exit 1
+          fi
+          api -X POST -H 'Content-Type: application/json' \
+            --data '{"publishType":"STAGED_PUBLISH"}' "$API/v2/$ITEM:publish"
