@@ -20,6 +20,11 @@
 
 GPT Batch Manager 是一款轻量的 Chrome / Edge 扩展。在 ChatGPT 侧栏勾选多条对话，即可批量归档、删除、移动到项目或导出列表。
 
+### v0.2.33 更新内容
+
+- **修复默认关闭「文件夹内显示标签」时「最近聊天」不显示标签的问题**：将标签归属判定由白名单 `recentLinks` 反转为黑名单 `folderLinks`，默认直接显示最近聊天的全部项目标签；勾选开启「文件夹内显示标签」后，同时显示最近聊天与展开项目目录内的子对话标签。
+- **加固新版侧栏容器与按钮兜底边界**：新增项目分区容器边界识别（`findProjectsContainer`），修复 `sidebarProjects()` 按钮兜底误匹配折叠分组标题及对话菜单按钮的问题，修复 `events.sort` 父子包含顺序以及 `findSidebar()` 优先绑定最外层 `<nav>` / `<aside>` 容器。
+
 ### v0.2.32 更新内容
 
 - **修复新版 ChatGPT「最近聊天」项目标签失效**：扩展中英文最近分区标题识别（覆盖「最近聊天」「最近对话」「历史」「Recent chats」等变体），新增与「项目」标题同构的后续分组探测以及独立 `#history` 容器兜底，防止网页改版后最近列表丢失项目标签。
@@ -77,6 +82,11 @@ Chrome 用户可直接从 [Chrome 网上应用店](https://chromewebstore.google
 ## English
 
 GPT Batch Manager is a lightweight Chrome and Edge extension for organizing ChatGPT conversations. Select multiple chats directly in the sidebar to archive or delete them, move them to a project, or export a list.
+
+### What's New in v0.2.33
+
+- **Fixed Recents tags only appearing when "Show tags in folders" was enabled**: Inverted tag placement from opt-in `recentLinks` to opt-out `folderLinks`, so Recents chats always show project tags by default, while enabling **Show tags in folders** displays tags on both Recents and expanded project folder chats.
+- **Hardened sidebar section boundaries & button fallback**: Added `findProjectsContainer()` section boundary detection, prevented `sidebarProjects()` button fallback from matching section header buttons or chat menu buttons, fixed parent-child ordering in `events.sort`, and updated `findSidebar()` to pick the outermost `<nav>` / `<aside>` container.
 
 ### What's New in v0.2.32
 

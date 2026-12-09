@@ -45,8 +45,8 @@
   const BATCH_CONCURRENCY = 4;
   const LIST_PAGE_SIZE = 100;
   const HEADING_SELECTOR = 'span, div, p, h1, h2, h3, h4, h5, h6, button, summary, header, label, [role="heading"]';
-  const RECENT_HEADING_RE = /^(最近|最近聊天|最近对话|最近会话|最近使用|你的聊天|你的对话|我的聊天|我的对话|全部聊天|全部对话|所有聊天|所有对话|聊天记录|聊天|对话|历史记录|历史对话|历史|今天|昨天|前\s*7\s*天|过去\s*7\s*天|过去\s*30\s*天|\d{4}\s*年\s*\d{1,2}\s*月|Recents?|Recent chats?|Recent conversations?|Your chats?|My chats?|All chats?|Chats?|Conversations?|History|Today|Yesterday|Previous \d+ Days|January|February|March|April|May|June|July|August|September|October|November|December)$/i;
-  const PROJECT_HEADING_RE = /^(项目|我的项目|Projects?)$/i;
+  const RECENT_HEADING_RE = /^(最近|最近聊天|最近对话|最近会话|最近使用|你的聊天|你的对话|我的聊天|我的对话|全部聊天|全部对话|所有聊天|所有对话|其他聊天|个人聊天|聊天记录|聊天列表|聊天|对话|历史记录|历史对话|历史|今天|昨天|本周|上周|本月|上月|更早|前\s*\d+\s*天|过去\s*\d+\s*天|最近\s*\d+\s*天|\d{4}\s*年\s*\d{1,2}\s*月|Recents?|Recent chats?|Recent conversations?|Your chats?|My chats?|All chats?|Chats?|Conversations?|History|Today|Yesterday|This week|Last week|Earlier|Older|Previous \d+ Days|Last \d+ Days|January|February|March|April|May|June|July|August|September|October|November|December)(?:\s*[\(（]?\d+[\)）]?)?$/i;
+  const PROJECT_HEADING_RE = /^(项目|我的项目|Projects?)(?:\s*[\(（]?\d+[\)）]?)?$/i;
   const OTHER_HEADING_RE = /^(已归档|Archived|探索|Explore|GPTs?)$/i;
 
   function conversationId(link) {
@@ -145,7 +145,7 @@
       : a.link.compareDocumentPosition(b.link) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
       .forEach((project) => projectColor(project.name));
     const links = allConversationLinks();
-    const { byLink: projectByLink, recentLinks } = projectAssignments(links, projects);
+    const { byLink: projectByLink, folderLinks } = projectAssignments(links, projects);
     const allProjects = mergeProjects(projects, state.apiProjects);
     const directProjects = new Map();
     links.forEach((link) => {
@@ -164,8 +164,8 @@
         conversationRow(link).classList.add('gbm-hidden');
         return;
       }
-      // 默认仅在“最近”区域显示项目标签；开启设置后项目目录内也显示标签。
-      const tagProject = (showFolderTags || recentLinks.has(link))
+      // 默认直接显示最近聊天（非项目文件夹内）的标签；开启“文件夹内显示标签”后项目子聊天也显示。
+      const tagProject = (showFolderTags || !folderLinks.has(link))
         ? (directProjects.get(link) || state.projectById.get(id))
         : null;
       updateProjectTag(link, tagProject);
@@ -195,7 +195,8 @@
       link.prepend(box);
     });
     refresh();
-    scheduleProjectLookup(showFolderTags ? links : recentLinks);
+    const lookupLinks = showFolderTags ? links : links.filter((link) => !folderLinks.has(link));
+    scheduleProjectLookup(lookupLinks);
   }
 
   function syncProjectNames(projects) {
@@ -223,6 +224,11 @@
   }
 
   function cleanHeadingText(node) {
+    if (node.children?.length && node.querySelector('.sr-only, [aria-hidden="true"]')) {
+      const copy = node.cloneNode(true);
+      copy.querySelectorAll('.sr-only, [aria-hidden="true"]').forEach((el) => el.remove());
+      return (copy.textContent || '').replace(/\s+/g, ' ').trim();
+    }
     return (node.textContent || '').replace(/\s+/g, ' ').trim();
   }
 
@@ -276,6 +282,41 @@
     return result;
   }
 
+  function findProjectsContainer(root, projects, headings, links) {
+    if (!links.length) return null;
+    const projHeading = headings.find((item) => item.section === 'projects')?.node || null;
+    const recentHeadings = headings.filter((item) => item.section === 'recent').map((item) => item.node);
+    const anchors = [
+      ...(projHeading && root.contains(projHeading) ? [projHeading] : []),
+      ...projects.map((p) => p.link).filter((node) => node && root.contains(node))
+    ];
+    if (!anchors.length) return null;
+    const anchor = anchors[0];
+    const lastLink = links[links.length - 1];
+    let common = lastLink.parentElement;
+    while (common && common !== root && !anchors.every((node) => common.contains(node))) {
+      common = common.parentElement;
+    }
+    if (!common || !root.contains(common)) common = root;
+    let candidate = anchor;
+    while (candidate && candidate.parentElement && candidate.parentElement !== common) {
+      candidate = candidate.parentElement;
+    }
+    if (!candidate || candidate === common || candidate === root || candidate === projHeading) return null;
+    if (!anchors.every((node) => candidate.contains(node))) return null;
+    if (recentHeadings.some((node) => candidate.contains(node))) return null;
+    if (candidate.contains(lastLink)) return null;
+    const isSingleRow = projects.length === 1 && !projHeading &&
+      (candidate === projects[0].link || candidate.matches('[data-sidebar-item="true"], [class*="folder-row"]'));
+    if (isSingleRow) return null;
+    if (projects.length <= 1 &&
+        !candidate.querySelector(SELECTOR) &&
+        !candidate.matches('[class*="expando"], section, aside, [role="region"]')) {
+      return null;
+    }
+    return candidate;
+  }
+
   function projectAssignments(links, projects) {
     const root = state.sidebar || document;
     const events = projects.filter((project) => project.link && root.contains(project.link))
@@ -283,32 +324,43 @@
     const headings = findSectionHeadings(root);
     headings.forEach((item) => events.push(item));
     links.forEach((link) => events.push({ node: link, link }));
-    events.sort((a, b) => a.node === b.node ? 0
-      : a.node.compareDocumentPosition(b.node) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
-    const historyEl = root.querySelector('#history, [data-testid="history"], [data-testid*="chat-history"]');
+    events.sort((a, b) => {
+      if (a.node === b.node) return 0;
+      const pos = a.node.compareDocumentPosition(b.node);
+      if (pos & (Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY)) return -1;
+      if (pos & (Node.DOCUMENT_POSITION_PRECEDING | Node.DOCUMENT_POSITION_CONTAINS)) return 1;
+      return 0;
+    });
+    const historyEl = root.matches('#history, [data-testid="history"], [data-testid*="chat-history"]')
+      ? root
+      : root.querySelector('#history, [data-testid="history"], [data-testid*="chat-history"]');
     const hasIsolatedHistory = Boolean(historyEl &&
       !projects.some((project) => project.link && historyEl.contains(project.link)) &&
       !headings.some((item) => item.section === 'projects' && historyEl.contains(item.node)));
+    const projectsContainer = findProjectsContainer(root, projects, headings, links);
+    const hasRecentBoundary = headings.some((item) => item.section === 'recent') ||
+      hasIsolatedHistory || Boolean(projectsContainer);
     const assignments = new Map();
-    const recentLinks = new Set();
-    const hasRecentHeading = headings.some((item) => item.section === 'recent');
-    const hasProjectsSection = projects.length > 0 || headings.some((item) => item.section === 'projects');
+    const folderLinks = new Set();
     let active = null;
-    let inRecent = !hasRecentHeading && !hasProjectsSection;
+    let inProjectsSection = false;
     for (const event of events) {
       if (event.link) {
         const isHistoryLink = hasIsolatedHistory && historyEl.contains(event.link);
-        assignments.set(event.link, isHistoryLink ? null : active);
-        if (inRecent || isHistoryLink) recentLinks.add(event.link);
+        const outsideProjects = Boolean(projectsContainer && !projectsContainer.contains(event.link));
+        const inFolder = !isHistoryLink && !outsideProjects &&
+          (Boolean(active) || (inProjectsSection && hasRecentBoundary));
+        assignments.set(event.link, inFolder ? active : null);
+        if (inFolder) folderLinks.add(event.link);
       } else if (event.section) {
         active = null;
-        inRecent = event.section === 'recent';
+        inProjectsSection = event.section === 'projects';
       } else {
         active = event.project;
-        inRecent = false;
+        inProjectsSection = true;
       }
     }
-    return { byLink: assignments, recentLinks };
+    return { byLink: assignments, folderLinks };
   }
 
   function projectForConversation(link, projects, projectByLink) {
@@ -1028,10 +1080,12 @@
     const headings = findSectionHeadings(root);
     const projHeading = headings.find((item) => item.section === 'projects')?.node || null;
     const after = (node, marker) => Boolean(marker &&
-      (marker.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING));
+      (node === marker || node.contains(marker) ||
+        (marker.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)));
     const recentHeading = (projHeading && headings.find((item) => item.section === 'recent' && after(item.node, projHeading))?.node) ||
       headings.find((item) => item.section === 'recent')?.node || null;
     const ignoredLabel = /^(项目|我的项目|Projects?|新建项目|New project|Create project|查看更多|Show more|See more|所有项目|All projects)$/i;
+    const menuLabelRe = /\b(more|option|options|menu|collapse|expand|toggle)\b|更多|选项|菜单|收起|展开/i;
 
     const folderRows = [...root.querySelectorAll('[data-marquee-content="true"]')]
       .flatMap((title, index) => {
@@ -1075,9 +1129,15 @@
       const nodes = [...section.querySelectorAll(selector)].filter((node) => {
         if (node === heading || node.contains(heading) || !(heading.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
         if (after(node, recentHeading)) return false;
+        if (node.closest('#history, [data-testid="history"], [data-testid*="chat-history"]')) return false;
         if (node.closest('.gbm-toolbar, .gbm-project-picker') || node.closest(SELECTOR) || node.querySelector('a[href*="/c/"], .gbm-checkbox')) return false;
-        const name = (node.innerText || node.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
-        if (!name || name.length > 80 || ignoredLabel.test(name)) return false;
+        if (node.closest('[data-sidebar-item="true"]')?.querySelector(SELECTOR)) return false;
+        if (node.getAttribute('aria-haspopup') === 'menu') return false;
+        const aria = `${node.getAttribute('aria-label') || ''} ${node.title || ''}`.trim();
+        if (aria && menuLabelRe.test(aria)) return false;
+        const name = (cleanHeadingText(node) || node.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+        if (!name || name.length > 80 || ignoredLabel.test(name) ||
+            RECENT_HEADING_RE.test(name) || PROJECT_HEADING_RE.test(name) || OTHER_HEADING_RE.test(name)) return false;
         return Boolean(node.querySelector('svg') || /project|gizmo|folder/i.test(node.getAttribute('data-testid') || ''));
       });
       const leafNodes = nodes.filter((node) => !nodes.some((other) => other !== node && node.contains(other)));
@@ -1090,7 +1150,7 @@
           return [{ name, link, key: projectPath(link) || `row:${index}` }];
         });
       }
-      if (section === root) break;
+      if (section === root || section.matches('[class*="expando"], aside, section, [role="region"]')) break;
     }
     return [];
   }
@@ -1450,9 +1510,11 @@
     const links = [...document.querySelectorAll(SELECTOR)].filter(isConversationLink);
     const link = links.find((node) => node.closest('nav, aside')) || links[0];
     if (!link) return null;
+    const nav = link.closest('nav');
     const aside = link.closest('aside');
-    if (aside && !aside.querySelector('main')) return aside;
-    return link.closest('nav') || link.parentElement?.parentElement || null;
+    if (aside && !aside.querySelector('main') && (!nav || aside.contains(nav))) return aside;
+    if (nav && !nav.querySelector('main')) return nav;
+    return nav || (aside && !aside.querySelector('main') ? aside : null) || link.parentElement?.parentElement || null;
   }
 
   function scheduleDecorate() {

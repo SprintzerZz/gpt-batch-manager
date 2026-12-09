@@ -13,6 +13,17 @@
 <script>
   const mode = new URLSearchParams(location.search).get('mode') || 'recent-chats';
   const HEX_GIZMO = 'g-p-67a1b2c3d4e58191a2b3c4d5e6f7a8b9';
+  const messageListeners = [];
+  window.chrome = {
+    runtime: {
+      id: 'test-ext',
+      onMessage: { addListener: (fn) => messageListeners.push(fn) }
+    },
+    storage: {
+      local: { get: async () => ({ showFolderTags: false }) },
+      onChanged: { addListener: () => {} }
+    }
+  };
   if (mode === 'peer') {
     document.getElementById('recent-heading').textContent = '未知新分组名';
   } else if (mode === 'slug-history') {
@@ -28,6 +39,23 @@
         <div id="recent-slug" data-sidebar-item="true"><a href="/g/${HEX_GIZMO}-suanfa-slug/c/recent-slug">Recent via slug URL</a></div>
         <div id="recent-two" data-sidebar-item="true"><a href="/c/recent-2">Unfiled recent</a></div>
       </div>`;
+  } else if (mode === 'expando-button') {
+    document.getElementById('sidebar').innerHTML = `
+      <aside class="group/sidebar-expando-section">
+        <button type="button" aria-expanded="true"><svg width="12" height="12"></svg><h2>项目</h2></button>
+        <button type="button"><svg width="12" height="12"></svg>新建项目</button>
+        <div id="folder-chat" data-sidebar-item="true"><a href="/c/in-folder">Folder chat</a></div>
+      </aside>
+      <aside class="group/sidebar-expando-section">
+        <button type="button" aria-expanded="true"><svg width="12" height="12"></svg><span>完全陌生的分组标题</span><span class="sr-only">收起</span></button>
+        <div id="recent-one" data-sidebar-item="true"><a href="/c/recent-1">Recent via gizmo_id</a><button type="button" aria-label="更多选项"><svg width="12" height="12"></svg></button></div>
+        <div id="recent-two" data-sidebar-item="true"><a href="/c/recent-2">Unfiled recent</a></div>
+      </aside>`;
+  } else if (mode === 'no-recent-heading') {
+    document.getElementById('sidebar').innerHTML = `
+      <div class="sec-title">项目</div>
+      <div id="recent-one" data-sidebar-item="true"><a href="/c/recent-1">Recent without heading</a></div>
+      <div id="recent-two" data-sidebar-item="true"><a href="/c/recent-2">Unfiled recent</a></div>`;
   }
   window.fetch = async (input) => {
     const url = new URL(input.toString(), location.href);
@@ -51,10 +79,11 @@
     if (url.pathname.endsWith('/backend-api/conversations')) {
       return json({
         items: [
+          { id: 'in-folder', title: 'Folder chat', gizmo_id: mode === 'slug-history' ? HEX_GIZMO : 'g-p-algo' },
           { id: 'recent-1', title: 'Recent via gizmo_id', gizmo_id: mode === 'slug-history' ? HEX_GIZMO : 'g-p-algo' },
           { id: 'recent-2', title: 'Unfiled recent', gizmo_id: null }
         ],
-        total: 2
+        total: 3
       });
     }
     return new Response('{}', { status: 404 });
@@ -70,9 +99,25 @@
       ? document.querySelector('#recent-slug .gbm-project-tag')?.textContent === '算法题'
       : true;
     const unfiledClean = !document.querySelector('#recent-two .gbm-project-tag');
-    const ok = folderClean && recentTag === '算法题' && slugTag && unfiledClean;
-    document.getElementById('result').textContent = ok
-      ? 'GBM_TEST_PASS_RECENTS_VARIANTS'
-      : `FAIL: mode=${mode} folderClean=${folderClean} recentTag=${recentTag} slugTag=${slugTag} unfiledClean=${unfiledClean}`;
-  }, 1800);
+    const initialOk = folderClean && recentTag === '算法题' && slugTag && unfiledClean;
+    if (mode !== 'expando-button') {
+      document.getElementById('result').textContent = initialOk
+        ? 'GBM_TEST_PASS_RECENTS_VARIANTS'
+        : `FAIL: mode=${mode} folderClean=${folderClean} recentTag=${recentTag} slugTag=${slugTag} unfiledClean=${unfiledClean}`;
+      return;
+    }
+    messageListeners.forEach((fn) => fn({ type: 'gbm:set-settings', showFolderTags: true }, { id: 'test-ext' }, () => {}));
+    setTimeout(() => {
+      const bothShown = document.querySelector('#folder-chat .gbm-project-tag')?.textContent === '算法题' &&
+        document.querySelector('#recent-one .gbm-project-tag')?.textContent === '算法题';
+      messageListeners.forEach((fn) => fn({ type: 'gbm:set-settings', showFolderTags: false }, { id: 'test-ext' }, () => {}));
+      setTimeout(() => {
+        const revertedOk = !document.querySelector('#folder-chat .gbm-project-tag') &&
+          document.querySelector('#recent-one .gbm-project-tag')?.textContent === '算法题';
+        document.getElementById('result').textContent = initialOk && bothShown && revertedOk
+          ? 'GBM_TEST_PASS_RECENTS_VARIANTS'
+          : `FAIL: mode=${mode} initialOk=${initialOk} bothShown=${bothShown} revertedOk=${revertedOk}`;
+      }, 200);
+    }, 200);
+  }, 1500);
 </script>
