@@ -33,6 +33,7 @@
     projectLookupPromise: null,
     projectLookupAt: 0,
     projectLookupUnavailable: false,
+    checkedProjectIds: new Set(),
     apiProjects: [],
     apiProjectsAt: 0,
     apiProjectsPromise: null
@@ -43,6 +44,10 @@
   const ORIGIN = window.location.origin;
   const BATCH_CONCURRENCY = 4;
   const LIST_PAGE_SIZE = 100;
+  const HEADING_SELECTOR = 'span, div, p, h1, h2, h3, h4, h5, h6, button, summary, header, label, [role="heading"]';
+  const RECENT_HEADING_RE = /^(最近|最近聊天|最近对话|最近会话|最近使用|你的聊天|你的对话|我的聊天|我的对话|全部聊天|全部对话|所有聊天|所有对话|聊天记录|聊天|对话|历史记录|历史对话|历史|今天|昨天|前\s*7\s*天|过去\s*7\s*天|过去\s*30\s*天|\d{4}\s*年\s*\d{1,2}\s*月|Recents?|Recent chats?|Recent conversations?|Your chats?|My chats?|All chats?|Chats?|Conversations?|History|Today|Yesterday|Previous \d+ Days|January|February|March|April|May|June|July|August|September|October|November|December)$/i;
+  const PROJECT_HEADING_RE = /^(项目|我的项目|Projects?)$/i;
+  const OTHER_HEADING_RE = /^(已归档|Archived|探索|Explore|GPTs?)$/i;
 
   function conversationId(link) {
     return new URL(link.href).pathname.split('/').filter(Boolean).pop();
@@ -217,36 +222,84 @@
     }
   }
 
+  function cleanHeadingText(node) {
+    return (node.textContent || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function findSectionHeadings(root) {
+    const candidates = [...root.querySelectorAll(HEADING_SELECTOR)]
+      .filter((node) => {
+        if (node.children.length > 4) return false;
+        const text = cleanHeadingText(node);
+        if (!text || text.length > 40) return false;
+        return !node.closest(SELECTOR) && !node.querySelector(SELECTOR);
+      });
+    const matched = candidates.filter((node) => {
+      const text = cleanHeadingText(node);
+      return RECENT_HEADING_RE.test(text) || PROJECT_HEADING_RE.test(text) || OTHER_HEADING_RE.test(text);
+    });
+    const leaves = matched.filter((node) => !matched.some((other) => other !== node && node.contains(other)));
+    const result = leaves.map((node) => {
+      const text = cleanHeadingText(node);
+      const section = RECENT_HEADING_RE.test(text) ? 'recent'
+        : PROJECT_HEADING_RE.test(text) ? 'projects' : 'other';
+      return { node, section };
+    });
+
+    // 如果网页版把“最近聊天”改成了未知文案，尝试通过与“项目”标题同构的后续分组标题识别。
+    if (!result.some((item) => item.section === 'recent')) {
+      const projHeading = result.find((item) => item.section === 'projects')?.node;
+      if (projHeading) {
+        const projHasSvg = Boolean(projHeading.querySelector('svg'));
+        const isSemanticHeading = (node) => /^H[1-6]$/.test(node.tagName) || node.getAttribute('role') === 'heading';
+        const isPeerCandidate = (node) => {
+          if (node === projHeading || node.contains(projHeading) || projHeading.contains(node)) return false;
+          if (!(projHeading.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+          if (node.closest('[class*="folder-row"], [data-sidebar-item="true"], [data-marquee-content="true"]') ||
+              node.querySelector('[data-marquee-content="true"]')) return false;
+          const text = cleanHeadingText(node);
+          if (!text || text.length > 24 || PROJECT_HEADING_RE.test(text) || OTHER_HEADING_RE.test(text)) return false;
+          if (/^(新建项目|New project|Create project|查看更多|Show more|See more|所有项目|All projects)$/i.test(text)) return false;
+          return true;
+        };
+        const peer = candidates.find((node) =>
+          isPeerCandidate(node) &&
+          node.tagName === projHeading.tagName &&
+          (node.className || '') === (projHeading.className || '') &&
+          Boolean(node.querySelector('svg')) === projHasSvg
+        ) || (isSemanticHeading(projHeading)
+          ? candidates.find((node) => isPeerCandidate(node) && isSemanticHeading(node))
+          : null);
+        if (peer) result.push({ node: peer, section: 'recent' });
+      }
+    }
+    return result;
+  }
+
   function projectAssignments(links, projects) {
     const root = state.sidebar || document;
     const events = projects.filter((project) => project.link && root.contains(project.link))
       .map((project) => ({ node: project.link, project }));
-    const headingNodes = [...root.querySelectorAll('span, div, h2, h3, button, [role="heading"]')]
-      .filter((node) => {
-        if (node.children.length > 3) return false;
-        const text = node.textContent?.trim() || '';
-        if (!/^(最近|你的聊天|Recents|Recent|Your chats|项目|Projects|已归档|Archived)$/i.test(text)) return false;
-        return !node.closest(SELECTOR) && !node.querySelector(SELECTOR);
-      });
-    headingNodes
-      .filter((node) => !headingNodes.some((other) => other !== node && node.contains(other)))
-      .forEach((node) => {
-        const text = node.textContent.trim();
-        const section = /^(最近|你的聊天|Recents|Recent|Your chats)$/i.test(text) ? 'recent'
-          : /^(项目|Projects)$/i.test(text) ? 'projects' : 'other';
-        events.push({ node, section });
-      });
+    const headings = findSectionHeadings(root);
+    headings.forEach((item) => events.push(item));
     links.forEach((link) => events.push({ node: link, link }));
     events.sort((a, b) => a.node === b.node ? 0
       : a.node.compareDocumentPosition(b.node) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+    const historyEl = root.querySelector('#history, [data-testid="history"], [data-testid*="chat-history"]');
+    const hasIsolatedHistory = Boolean(historyEl &&
+      !projects.some((project) => project.link && historyEl.contains(project.link)) &&
+      !headings.some((item) => item.section === 'projects' && historyEl.contains(item.node)));
     const assignments = new Map();
     const recentLinks = new Set();
+    const hasRecentHeading = headings.some((item) => item.section === 'recent');
+    const hasProjectsSection = projects.length > 0 || headings.some((item) => item.section === 'projects');
     let active = null;
-    let inRecent = false;
+    let inRecent = !hasRecentHeading && !hasProjectsSection;
     for (const event of events) {
       if (event.link) {
-        assignments.set(event.link, active);
-        if (inRecent) recentLinks.add(event.link);
+        const isHistoryLink = hasIsolatedHistory && historyEl.contains(event.link);
+        assignments.set(event.link, isHistoryLink ? null : active);
+        if (inRecent || isHistoryLink) recentLinks.add(event.link);
       } else if (event.section) {
         active = null;
         inRecent = event.section === 'recent';
@@ -325,18 +378,24 @@
     tag.style.removeProperty('border-color');
   }
 
-  function scheduleProjectLookup(recentLinks) {
-    const missing = [...recentLinks].map(conversationId)
+  function scheduleProjectLookup(targetLinks) {
+    const missing = [...targetLinks].map(conversationId)
       .filter((id) => !state.projectById.has(id) && !state.hiddenIds.has(id));
-    if (!missing.length || state.projectLookupUnavailable || state.projectLookupTimer || state.projectLookupPromise ||
-        Date.now() - state.projectLookupAt < 600000) return;
+    if (!missing.length || state.projectLookupUnavailable || state.projectLookupTimer || state.projectLookupPromise) return;
+    const hasFreshMissing = missing.some((id) => !state.checkedProjectIds.has(id));
+    const cooldown = hasFreshMissing ? 15000 : 600000;
+    if (state.projectLookupAt && Date.now() - state.projectLookupAt < cooldown) return;
     state.projectLookupTimer = setTimeout(() => {
       state.projectLookupTimer = null;
       state.projectLookupAt = Date.now();
-      state.projectLookupPromise = loadProjectMemberships(new Set(missing))
-        .catch(() => {
-          // 这是可选的补全查询；失败时本页停止重试，已能从侧栏识别的标签不受影响。
-          state.projectLookupUnavailable = true;
+      const missingSet = new Set(missing);
+      missing.forEach((id) => state.checkedProjectIds.add(id));
+      state.projectLookupPromise = loadProjectMemberships(missingSet)
+        .catch((error) => {
+          // 仅在 401/403 或明确拒绝访问时本页停止重试；偶发异常保留后续重试能力。
+          if (!error?.status || error.status === 401 || error.status === 403) {
+            state.projectLookupUnavailable = true;
+          }
         })
         .finally(() => {
           state.projectLookupPromise = null;
@@ -347,10 +406,12 @@
 
   function extractApiProject(item) {
     const gizmo = item?.gizmo?.gizmo || item?.gizmo || item;
-    const id = gizmo?.id || item?.project_id || item?.id;
-    const name = (gizmo?.display?.name || gizmo?.name || item?.display?.name || item?.name || '').replace(/\s+/g, ' ').trim();
-    if (typeof id !== 'string' || !id.startsWith('g-p-') || !name) return null;
-    const conversations = item?.gizmo?.conversations || item?.conversations;
+    const rawId = gizmo?.id || item?.project_id || item?.id;
+    const id = canonicalGizmoId(rawId) || (typeof rawId === 'string' && rawId.startsWith('g-p-') ? rawId : null);
+    const name = (gizmo?.display?.name || gizmo?.name || gizmo?.title || item?.display?.name || item?.name || item?.title || '').replace(/\s+/g, ' ').trim();
+    if (!id || !name) return null;
+    const rawConversations = item?.gizmo?.conversations || item?.conversations || item?.gizmo?.threads || item?.threads;
+    const conversations = Array.isArray(rawConversations) ? { items: rawConversations } : rawConversations;
     return { id, gizmo, name, conversations };
   }
 
@@ -359,6 +420,14 @@
     const uiProjects = sidebarProjects();
     const projects = [];
     const apiProjects = [];
+    const descriptorByGizmoId = new Map();
+    for (const uiProject of uiProjects) {
+      const uiPath = projectPath(uiProject.link);
+      const gizmoId = uiProject.gizmoId || canonicalGizmoId(uiPath || uiProject.key);
+      if (gizmoId && !descriptorByGizmoId.has(gizmoId)) {
+        descriptorByGizmoId.set(gizmoId, { name: uiProject.name, key: uiPath || `/g/${gizmoId}` });
+      }
+    }
     const seenApiIds = new Set();
     const cursors = new Set();
     let cursor = null;
@@ -367,8 +436,14 @@
       url.searchParams.set('owned_only', 'false');
       url.searchParams.set('conversations_per_gizmo', '20');
       if (cursor) url.searchParams.set('cursor', cursor);
-      const page = await readProjectJson(url);
-      if (!Array.isArray(page.items)) return;
+      let page;
+      try {
+        page = await readProjectJson(url);
+      } catch (error) {
+        if (!error?.status || error.status === 401 || error.status === 403) throw error;
+        break;
+      }
+      if (!Array.isArray(page.items)) break;
       for (const item of page.items) {
         const parsed = extractApiProject(item);
         if (!parsed) continue;
@@ -381,8 +456,14 @@
         const match = uiProjects.find((project) => projectPath(project.link) === `/g/${id}`) ||
           uiProjects.find((project) => project.name === name);
         const descriptor = { name, key: match ? projectPath(match.link) || match.key : `/g/${id}` };
-        projects.push({ id, descriptor, needsFetch: !conversations?.items?.length &&
-          gizmo.num_interactions !== 0 });
+        descriptorByGizmoId.set(id, descriptor);
+        const hasMoreCursor = typeof conversations?.cursor === 'string' && conversations.cursor.length > 0;
+        projects.push({
+          id,
+          descriptor,
+          cursor: hasMoreCursor ? conversations.cursor : '0',
+          needsFetch: (!conversations?.items?.length && gizmo.num_interactions !== 0) || hasMoreCursor
+        });
         addProjectConversations(conversations?.items, descriptor, missing);
       }
       if (!page.cursor || cursors.has(page.cursor)) break;
@@ -394,21 +475,52 @@
       state.apiProjectsAt = Date.now();
     }
 
-    // 仅在侧栏接口没有嵌入对话时补读，避免为所有项目重复发请求。
+    // 仅在侧栏接口没有嵌入对话或仍有下一页时补读，避免为所有项目重复发请求。
     let requests = 0;
     for (const project of projects) {
       if (!missing.size || requests >= 12) break;
       if (!project.needsFetch) continue;
       const url = new URL(`${ORIGIN}/backend-api/gizmos/${encodeURIComponent(project.id)}/conversations`);
-      url.searchParams.set('cursor', '0');
+      url.searchParams.set('cursor', project.cursor || '0');
       try {
         const page = await readProjectJson(url);
         addProjectConversations(page.items, project.descriptor, missing);
-      } catch {
-        state.projectLookupUnavailable = true;
+      } catch (error) {
+        if (!error?.status || error.status === 401 || error.status === 403) {
+          state.projectLookupUnavailable = true;
+        }
         break;
       }
       requests += 1;
+    }
+
+    // 双源补全：如果仍有未匹配到项目的最近对话，单次拉取最近对话列表中的 gizmo_id 直接匹配项目字典。
+    if (missing.size && descriptorByGizmoId.size) {
+      try {
+        const url = new URL(`${ORIGIN}/backend-api/conversations`);
+        url.searchParams.set('offset', '0');
+        url.searchParams.set('limit', String(LIST_PAGE_SIZE));
+        url.searchParams.set('order', 'updated');
+        url.searchParams.set('is_archived', 'false');
+        const page = await readProjectJson(url);
+        if (Array.isArray(page.items)) {
+          for (const item of page.items) {
+            const convId = typeof item?.id === 'string' ? item.id
+              : typeof item?.conversation_id === 'string' ? item.conversation_id : null;
+            if (!convId || state.hiddenIds.has(convId)) continue;
+            const rawGizmo = item.gizmo_id || item.conversation_template_id || item.project_id;
+            const gizmoId = typeof rawGizmo === 'string'
+              ? (descriptorByGizmoId.has(rawGizmo) ? rawGizmo : canonicalGizmoId(rawGizmo))
+              : null;
+            const descriptor = gizmoId ? descriptorByGizmoId.get(gizmoId) : null;
+            if (!descriptor) continue;
+            state.projectById.set(convId, descriptor);
+            missing.delete(convId);
+          }
+        }
+      } catch {
+        // 可选补全接口失败时静默忽略，不影响已有识别结果。
+      }
     }
   }
 
@@ -491,9 +603,11 @@
   function addProjectConversations(items, descriptor, missing) {
     if (!Array.isArray(items)) return;
     for (const item of items) {
-      if (typeof item.id !== 'string' || state.hiddenIds.has(item.id)) continue;
-      state.projectById.set(item.id, descriptor);
-      missing.delete(item.id);
+      const id = typeof item?.id === 'string' ? item.id
+        : typeof item?.conversation_id === 'string' ? item.conversation_id : null;
+      if (!id || state.hiddenIds.has(id)) continue;
+      state.projectById.set(id, descriptor);
+      missing.delete(id);
     }
   }
 
@@ -911,12 +1025,13 @@
 
   function sidebarProjects() {
     const root = state.sidebar || document;
-    const labels = [...root.querySelectorAll('span, div, h2, h3, button, [role="heading"]')]
-      .filter((node) => node.children.length === 0 && !node.closest(SELECTOR));
-    const recentHeading = labels.find((node) => /^(最近|你的聊天|Recents|Recent|Your chats)$/i.test(node.textContent.trim()));
+    const headings = findSectionHeadings(root);
+    const projHeading = headings.find((item) => item.section === 'projects')?.node || null;
     const after = (node, marker) => Boolean(marker &&
       (marker.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING));
-    const ignoredLabel = /^(项目|Projects|新建项目|New project|Create project|查看更多|Show more|See more|所有项目|All projects)$/i;
+    const recentHeading = (projHeading && headings.find((item) => item.section === 'recent' && after(item.node, projHeading))?.node) ||
+      headings.find((item) => item.section === 'recent')?.node || null;
+    const ignoredLabel = /^(项目|我的项目|Projects?|新建项目|New project|Create project|查看更多|Show more|See more|所有项目|All projects)$/i;
 
     const folderRows = [...root.querySelectorAll('[data-marquee-content="true"]')]
       .flatMap((title, index) => {
@@ -941,16 +1056,17 @@
       const url = new URL(link.href);
       if (url.origin !== ORIGIN || !/\/(?:g\/g-p-|project\/|projects\/)/.test(url.pathname) || url.pathname.includes('/c/')) return [];
       const name = (link.innerText || link.getAttribute('aria-label') || link.title || '').replace(/\s+/g, ' ').trim();
-      if (!name || ignoredLabel.test(name) || seen.has(url.pathname) || folderRows.some((item) => item.link.contains(link))) return [];
-      seen.add(url.pathname);
-      const pathMatch = url.pathname.match(/^\/g\/(g-p-[^/]+)/);
-      return [{ name, link, key: pathMatch ? `/g/${pathMatch[1]}` : url.pathname, gizmoId: pathMatch?.[1] || null }];
+      const gizmoId = canonicalGizmoId(url.pathname);
+      const dedupeKey = gizmoId ? `/g/${gizmoId}` : url.pathname;
+      if (!name || ignoredLabel.test(name) || seen.has(dedupeKey) || folderRows.some((item) => item.link.contains(link))) return [];
+      seen.add(dedupeKey);
+      return [{ name, link, key: dedupeKey, gizmoId }];
     });
     if (folderRows.length || linked.length) return [...folderRows, ...linked];
 
     // ChatGPT 有时用按钮而不是项目链接；从侧栏“项目”标题附近寻找文件夹行。
-    const heading = [...root.querySelectorAll('span, div, h2, h3, button, [role="heading"]')]
-      .filter((node) => /^(项目|Projects)$/i.test(node.textContent?.trim() || '') && node.offsetParent !== null)
+    const heading = [...root.querySelectorAll(HEADING_SELECTOR)]
+      .filter((node) => PROJECT_HEADING_RE.test(cleanHeadingText(node)) && node.offsetParent !== null)
       .sort((a, b) => a.querySelectorAll('*').length - b.querySelectorAll('*').length)
       .find((node) => node.getBoundingClientRect().left < 420);
     if (!heading) return [];
@@ -1100,10 +1216,18 @@
     });
   }
 
+  function canonicalGizmoId(raw) {
+    if (typeof raw !== 'string') return null;
+    const hex = raw.match(/(?:^|\/)(g-p-[0-9a-f]{24,})(?:-|$|\/)/i);
+    if (hex) return hex[1];
+    const generic = raw.match(/(?:^|\/)(g-p-[^/]+)/);
+    return generic?.[1] || null;
+  }
+
   function projectPath(node) {
     const anchor = node?.matches?.('a[href]') ? node : node?.querySelector?.('a[href*="/g/g-p-"]');
-    const match = anchor?.href && new URL(anchor.href).pathname.match(/^\/g\/g-p-[^/]+/);
-    return match?.[0] || null;
+    const id = anchor?.href && canonicalGizmoId(new URL(anchor.href).pathname);
+    return id ? `/g/${id}` : null;
   }
 
   function hasMoved(snapshot) {
@@ -1323,9 +1447,12 @@
   function dateStamp() { return new Date().toISOString().slice(0, 10); }
 
   function findSidebar() {
-    const link = document.querySelector(SELECTOR);
+    const links = [...document.querySelectorAll(SELECTOR)].filter(isConversationLink);
+    const link = links.find((node) => node.closest('nav, aside')) || links[0];
     if (!link) return null;
-    return link.closest('nav, aside') || link.parentElement?.parentElement || null;
+    const aside = link.closest('aside');
+    if (aside && !aside.querySelector('main')) return aside;
+    return link.closest('nav') || link.parentElement?.parentElement || null;
   }
 
   function scheduleDecorate() {

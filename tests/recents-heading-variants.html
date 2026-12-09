@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Recents heading variants and conversations gizmo_id fallback test</title>
+<nav id="sidebar">
+  <div class="sec-title">项目</div>
+  <div class="folder-item"><svg width="14" height="14"></svg><span>算法题</span></div>
+  <div id="folder-chat" data-sidebar-item="true"><a href="/c/in-folder">Folder chat</a></div>
+  <div id="recent-heading" class="sec-title">最近聊天</div>
+  <div id="recent-one" data-sidebar-item="true"><a href="/c/recent-1">Recent via gizmo_id</a></div>
+  <div id="recent-two" data-sidebar-item="true"><a href="/c/recent-2">Unfiled recent</a></div>
+</nav>
+<div id="result">PENDING</div>
+<script>
+  const mode = new URLSearchParams(location.search).get('mode') || 'recent-chats';
+  const HEX_GIZMO = 'g-p-67a1b2c3d4e58191a2b3c4d5e6f7a8b9';
+  if (mode === 'peer') {
+    document.getElementById('recent-heading').textContent = '未知新分组名';
+  } else if (mode === 'slug-history') {
+    document.getElementById('sidebar').innerHTML = `
+      <div class="projects-wrap">
+        <div class="sec-title">项目</div>
+        <div data-sidebar-item="true"><a href="/g/${HEX_GIZMO}-suanfa-slug/project">算法题</a></div>
+        <div id="folder-chat" data-sidebar-item="true"><a href="/g/${HEX_GIZMO}-suanfa-slug/c/in-folder">Folder chat</a></div>
+      </div>
+      <div id="history">
+        <header class="different-heading">彻底改版的未知标题</header>
+        <div id="recent-one" data-sidebar-item="true"><a href="/c/recent-1">Recent via gizmo_id</a></div>
+        <div id="recent-slug" data-sidebar-item="true"><a href="/g/${HEX_GIZMO}-suanfa-slug/c/recent-slug">Recent via slug URL</a></div>
+        <div id="recent-two" data-sidebar-item="true"><a href="/c/recent-2">Unfiled recent</a></div>
+      </div>`;
+  }
+  window.fetch = async (input) => {
+    const url = new URL(input.toString(), location.href);
+    const json = (value) => new Response(JSON.stringify(value), {
+      status: 200, headers: { 'Content-Type': 'application/json' }
+    });
+    if (url.pathname === '/api/auth/session') return json({ accessToken: 'test-token' });
+    if (url.pathname.endsWith('/gizmos/snorlax/sidebar')) {
+      if (mode === 'slug-history') return new Response('{}', { status: 404 });
+      // 模拟新版侧栏接口不内嵌 conversations，但提供项目字典
+      return json({
+        items: [{
+          gizmo: {
+            gizmo: { id: 'g-p-algo', display: { name: '算法题' }, num_interactions: 0 },
+            conversations: { items: [], cursor: null }
+          }
+        }],
+        cursor: null
+      });
+    }
+    if (url.pathname.endsWith('/backend-api/conversations')) {
+      return json({
+        items: [
+          { id: 'recent-1', title: 'Recent via gizmo_id', gizmo_id: mode === 'slug-history' ? HEX_GIZMO : 'g-p-algo' },
+          { id: 'recent-2', title: 'Unfiled recent', gizmo_id: null }
+        ],
+        total: 2
+      });
+    }
+    return new Response('{}', { status: 404 });
+  };
+</script>
+<link rel="stylesheet" href="../styles.css">
+<script src="../content.js"></script>
+<script>
+  setTimeout(() => {
+    const folderClean = !document.querySelector('#folder-chat .gbm-project-tag');
+    const recentTag = document.querySelector('#recent-one .gbm-project-tag')?.textContent;
+    const slugTag = mode === 'slug-history'
+      ? document.querySelector('#recent-slug .gbm-project-tag')?.textContent === '算法题'
+      : true;
+    const unfiledClean = !document.querySelector('#recent-two .gbm-project-tag');
+    const ok = folderClean && recentTag === '算法题' && slugTag && unfiledClean;
+    document.getElementById('result').textContent = ok
+      ? 'GBM_TEST_PASS_RECENTS_VARIANTS'
+      : `FAIL: mode=${mode} folderClean=${folderClean} recentTag=${recentTag} slugTag=${slugTag} unfiledClean=${unfiledClean}`;
+  }, 1800);
+</script>

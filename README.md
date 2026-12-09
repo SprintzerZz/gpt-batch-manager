@@ -20,6 +20,11 @@
 
 GPT Batch Manager 是一款轻量的 Chrome / Edge 扩展。在 ChatGPT 侧栏勾选多条对话，即可批量归档、删除、移动到项目或导出列表。
 
+### v0.2.32 更新内容
+
+- **修复新版 ChatGPT「最近聊天」项目标签失效**：扩展中英文最近分区标题识别（覆盖「最近聊天」「最近对话」「历史」「Recent chats」等变体），新增与「项目」标题同构的后续分组探测以及独立 `#history` 容器兜底，防止网页改版后最近列表丢失项目标签。
+- **双源项目归属补全与链接归一化**：新增 `/backend-api/conversations` 的 `gizmo_id` 双源补全与带 slug 项目链接归一化（`/g/g-p-<hex>-<slug>`），优先绑定 `<aside>` / `<nav>` 侧栏容器，并将新加载对话的查询冷却缩短至 15 秒、仅在 401/403 时停用本页重试。
+
 ### v0.2.31 更新内容
 
 - **新增「文件夹内显示标签」开关**：在扩展设置弹窗中新增可选项（默认关闭，仅在「最近」区域显示项目标签），开启后展开的项目目录内也会实时显示并自动补全对应项目标签，偏好设置自动保存并同步到已打开的 ChatGPT 标签页。
@@ -72,6 +77,11 @@ Chrome 用户可直接从 [Chrome 网上应用店](https://chromewebstore.google
 ## English
 
 GPT Batch Manager is a lightweight Chrome and Edge extension for organizing ChatGPT conversations. Select multiple chats directly in the sidebar to archive or delete them, move them to a project, or export a list.
+
+### What's New in v0.2.32
+
+- **Fixed missing project tags under Recents on updated ChatGPT**: Expanded Chinese and English section-heading detection (including "最近聊天", "Recent chats", history/date groups, and more), added peer heading matching and isolated `#history` container fallback so Recents tags keep working across sidebar layout changes.
+- **Dual-source project lookup & slugged URL normalization**: Added `/backend-api/conversations` `gizmo_id` fallback lookup and canonical `g-p-<hex>` ID normalization for slugged project URLs, improved `<aside>`/`<nav>` sidebar container detection, and shortened lookup cooldown for newly scrolled chats to 15s (stopping retries only on 401/403).
 
 ### What's New in v0.2.31
 
