@@ -6,6 +6,8 @@ const displayGroup = document.getElementById('display-group');
 const folderTagsInput = document.getElementById('show-folder-tags');
 const languageGroup = document.getElementById('language');
 const statusEl = document.getElementById('status');
+const version = globalThis.chrome?.runtime?.getManifest?.().version;
+if (version) document.getElementById('version-tag').textContent = `v${version}`;
 
 const RETRO_ACCENTS = ['paper', 'mac', 'amber'];
 const MODERN_ACCENTS = ['mono', 'blue', 'indigo'];

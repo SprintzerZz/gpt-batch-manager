@@ -20,6 +20,12 @@
 
 GPT Batch Manager 是一款轻量的 Chrome / Edge 扩展。在 ChatGPT 侧栏勾选多条对话，即可批量归档、删除、移动到项目或导出列表。
 
+### v0.2.34 更新内容
+
+- 「最近」中已识别项目归属的对话默认显示文件夹标签。「文件夹内显示标签」开关仍可控制已识别的项目区内的标签。
+- 改善独立分组和延迟加载的侧栏识别。项目列表不可用时，尝试用侧栏已有的项目 ID 匹配对话。
+- 设置页从扩展清单读取版本号。
+
 ### v0.2.33 更新内容
 
 - **修复默认关闭「文件夹内显示标签」时「最近聊天」不显示标签的问题**：将标签归属判定由白名单 `recentLinks` 反转为黑名单 `folderLinks`，默认直接显示最近聊天的全部项目标签；勾选开启「文件夹内显示标签」后，同时显示最近聊天与展开项目目录内的子对话标签。
@@ -82,6 +88,12 @@ Chrome 用户可直接从 [Chrome 网上应用店](https://chromewebstore.google
 ## English
 
 GPT Batch Manager is a lightweight Chrome and Edge extension for organizing ChatGPT conversations. Select multiple chats directly in the sidebar to archive or delete them, move them to a project, or export a list.
+
+### What's New in v0.2.34
+
+- Recents shows folder labels by default for conversations with known project membership. The folder toggle controls labels in recognized project sections.
+- Improved detection of separate or late-loading sidebar sections. If the project list is unavailable, the extension attempts to match chats using project IDs from the sidebar.
+- The settings popup reads the version from the extension manifest.
 
 ### What's New in v0.2.33
 

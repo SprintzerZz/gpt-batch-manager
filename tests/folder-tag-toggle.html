@@ -11,6 +11,45 @@
 <div id="result">PENDING</div>
 <script>
   const messageListeners = [];
+  const params = new URLSearchParams(location.search);
+  const unknownBoundary = params.has('unknown-boundary');
+  if (unknownBoundary) {
+    const sidebar = document.getElementById('sidebar');
+    const earlierHeading = document.createElement('div');
+    earlierHeading.textContent = '最近';
+    sidebar.prepend(earlierHeading);
+    const recent = document.getElementById('recent-chat');
+    const heading = document.createElement('header');
+    heading.textContent = '新版对话分组';
+    recent.previousElementSibling.replaceWith(heading);
+  }
+  if (params.has('split-sidebar') || params.has('delayed-projects')) {
+    const sidebar = document.getElementById('sidebar');
+    const wrapper = document.createElement('div');
+    wrapper.id = sidebar.id;
+    wrapper.innerHTML = '<aside><h2>最近</h2></aside><aside><h2>项目</h2></aside>';
+    wrapper.firstElementChild.append(document.getElementById('recent-chat'));
+    wrapper.lastElementChild.append(sidebar.querySelector('[class~="group/folder-row"]'),
+      document.getElementById('folder-chat'));
+    sidebar.replaceWith(wrapper);
+    if (params.has('delayed-projects')) {
+      const projects = wrapper.lastElementChild;
+      projects.remove();
+      setTimeout(() => wrapper.append(projects), 100);
+    }
+  } else if (params.has('recent-first') || params.has('recent-folder-link')) {
+    const recent = document.getElementById('recent-chat');
+    recent.previousElementSibling.remove();
+    const sidebar = document.getElementById('sidebar');
+    const heading = document.createElement('div');
+    heading.textContent = '最近';
+    sidebar.prepend(heading, recent);
+    if (params.has('recent-folder-link')) {
+      const shortcut = document.createElement('div');
+      shortcut.innerHTML = '<a href="/g/g-p-shortcut/project">Project shortcut</a>';
+      recent.before(shortcut);
+    }
+  }
   window.chrome = {
     runtime: {
       id: 'test-ext',
@@ -26,15 +65,20 @@
 <script src="../content.js"></script>
 <script>
   setTimeout(() => {
-    const initialHidden = !document.querySelector('#folder-chat .gbm-project-tag') &&
+    const folderVisibilityCorrect = () =>
+      Boolean(document.querySelector('#folder-chat .gbm-project-tag')) ===
+        (unknownBoundary || params.has('recent-first') || params.has('recent-folder-link'));
+    const initialHidden = folderVisibilityCorrect() &&
       document.querySelector('#recent-chat .gbm-project-tag')?.textContent === 'Alpha';
     messageListeners.forEach((fn) => fn({ type: 'gbm:set-settings', showFolderTags: true }, { id: 'test-ext' }, () => {}));
     setTimeout(() => {
       const shownInFolder = document.querySelector('#folder-chat .gbm-project-tag')?.textContent === 'Alpha' &&
         document.querySelector('#recent-chat .gbm-project-tag')?.textContent === 'Alpha';
       messageListeners.forEach((fn) => fn({ type: 'gbm:set-settings', showFolderTags: false }, { id: 'test-ext' }, () => {}));
+      const recent = document.getElementById('recent-chat');
+      recent.innerHTML = '<a href="/c/one">First chat re-rendered</a>';
       setTimeout(() => {
-        const hiddenAgain = !document.querySelector('#folder-chat .gbm-project-tag') &&
+        const hiddenAgain = folderVisibilityCorrect() &&
           document.querySelector('#recent-chat .gbm-project-tag')?.textContent === 'Alpha';
         document.getElementById('result').textContent = initialHidden && shownInFolder && hiddenAgain
           ? 'GBM_TEST_PASS_FOLDER_TOGGLE'

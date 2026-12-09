@@ -195,8 +195,8 @@
       link.prepend(box);
     });
     refresh();
-    const lookupLinks = showFolderTags ? links : links.filter((link) => !folderLinks.has(link));
-    scheduleProjectLookup(lookupLinks);
+    // 开关只控制标签渲染，项目归属查询不依赖显示偏好。
+    scheduleProjectLookup(links);
   }
 
   function syncProjectNames(projects) {
@@ -323,6 +323,17 @@
       .map((project) => ({ node: project.link, project }));
     const headings = findSectionHeadings(root);
     headings.forEach((item) => events.push(item));
+    const recentContainers = new Set();
+    for (const { node, section } of headings) {
+      if (section !== 'recent') continue;
+      for (let parent = node.parentElement; parent && parent !== root; parent = parent.parentElement) {
+        if (headings.some((heading) => heading.section === 'projects' && parent.contains(heading.node))) break;
+        if (parent.matches('section, aside, [role="region"], [class*="sidebar-expando"]')) {
+          recentContainers.add(parent);
+          break;
+        }
+      }
+    }
     links.forEach((link) => events.push({ node: link, link }));
     events.sort((a, b) => {
       if (a.node === b.node) return 0;
@@ -338,24 +349,39 @@
       !projects.some((project) => project.link && historyEl.contains(project.link)) &&
       !headings.some((item) => item.section === 'projects' && historyEl.contains(item.node)));
     const projectsContainer = findProjectsContainer(root, projects, headings, links);
-    const hasRecentBoundary = headings.some((item) => item.section === 'recent') ||
+    const recentHeadings = headings.filter(({ section }) => section === 'recent');
+    const projectHeadings = headings.filter(({ section }) => section === 'projects');
+    const hasRecentBoundary = recentHeadings.length > 0 ||
       hasIsolatedHistory || Boolean(projectsContainer);
     const assignments = new Map();
     const folderLinks = new Set();
     let active = null;
     let inProjectsSection = false;
+    let inRecentSection = false;
     for (const event of events) {
       if (event.link) {
         const isHistoryLink = hasIsolatedHistory && historyEl.contains(event.link);
         const outsideProjects = Boolean(projectsContainer && !projectsContainer.contains(event.link));
-        const inFolder = !isHistoryLink && !outsideProjects &&
+        const isRecentLink = inRecentSection ||
+          [...recentContainers].some((section) => section.contains(event.link));
+        const inFolder = !isRecentLink && !isHistoryLink && !outsideProjects &&
           (Boolean(active) || (inProjectsSection && hasRecentBoundary));
         assignments.set(event.link, inFolder ? active : null);
-        if (inFolder) folderLinks.add(event.link);
+        // DOM 顺序可以推断归属，但在分组边界不明时不能据此隐藏标签。
+        const section = event.link.closest('section, aside, [role="region"], [class*="sidebar-expando"]');
+        const insideProjectSection = section && section !== root &&
+          projectHeadings.some(({ node }) => section.contains(node)) &&
+          !recentHeadings.some(({ node }) => section.contains(node));
+        const hasFolderBoundary = projectsContainer?.contains(event.link) ||
+          insideProjectSection ||
+          (inProjectsSection && recentHeadings.some(({ node }) =>
+            event.link.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING));
+        if (inFolder && hasFolderBoundary) folderLinks.add(event.link);
       } else if (event.section) {
         active = null;
         inProjectsSection = event.section === 'projects';
-      } else {
+        inRecentSection = event.section === 'recent';
+      } else if (!inRecentSection || !headings.some((heading) => heading.section === 'projects')) {
         active = event.project;
         inProjectsSection = true;
       }
@@ -492,7 +518,10 @@
       try {
         page = await readProjectJson(url);
       } catch (error) {
-        if (!error?.status || error.status === 401 || error.status === 403) throw error;
+        if (!error?.status || error.status === 401 || error.status === 403) {
+          state.projectLookupUnavailable = true;
+        }
+        // 项目列表不可用时，仍可用侧栏已有的项目 ID 匹配对话列表。
         break;
       }
       if (!Array.isArray(page.items)) break;
@@ -1082,14 +1111,18 @@
     const after = (node, marker) => Boolean(marker &&
       (node === marker || node.contains(marker) ||
         (marker.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)));
-    const recentHeading = (projHeading && headings.find((item) => item.section === 'recent' && after(item.node, projHeading))?.node) ||
-      headings.find((item) => item.section === 'recent')?.node || null;
+    // “最近”也可能排在“项目”前面；只有后面的分组标题才能结束项目区。
+    const recentHeading = projHeading
+      ? headings.find((item) => item.section === 'recent' && after(item.node, projHeading))?.node
+      : headings.find((item) => item.section === 'recent')?.node;
+    const outsideProjectSection = (node) =>
+      (projHeading && !after(node, projHeading)) || after(node, recentHeading);
     const ignoredLabel = /^(项目|我的项目|Projects?|新建项目|New project|Create project|查看更多|Show more|See more|所有项目|All projects)$/i;
     const menuLabelRe = /\b(more|option|options|menu|collapse|expand|toggle)\b|更多|选项|菜单|收起|展开/i;
 
     const folderRows = [...root.querySelectorAll('[data-marquee-content="true"]')]
       .flatMap((title, index) => {
-        if (title.closest(SELECTOR) || after(title, recentHeading)) return [];
+        if (title.closest(SELECTOR) || outsideProjectSection(title)) return [];
         let row = title.closest('[class~="group/folder-row"]');
         // 新版侧栏可能只在操作菜单上保留 folder-row 类名。
         for (let node = title.parentElement, depth = 0; !row && node && depth < 7; node = node.parentElement, depth += 1) {
@@ -1106,7 +1139,7 @@
       });
     const seen = new Set();
     const linked = [...root.querySelectorAll('a[href]')].flatMap((link) => {
-      if (after(link, recentHeading)) return [];
+      if (outsideProjectSection(link)) return [];
       const url = new URL(link.href);
       if (url.origin !== ORIGIN || !/\/(?:g\/g-p-|project\/|projects\/)/.test(url.pathname) || url.pathname.includes('/c/')) return [];
       const name = (link.innerText || link.getAttribute('aria-label') || link.title || '').replace(/\s+/g, ' ').trim();
@@ -1512,9 +1545,22 @@
     if (!link) return null;
     const nav = link.closest('nav');
     const aside = link.closest('aside');
-    if (aside && !aside.querySelector('main') && (!nav || aside.contains(nav))) return aside;
-    if (nav && !nav.querySelector('main')) return nav;
-    return nav || (aside && !aside.querySelector('main') ? aside : null) || link.parentElement?.parentElement || null;
+    const sidebar = aside && !aside.querySelector('main') && (!nav || aside.contains(nav))
+      ? aside
+      : nav || link.parentElement?.parentElement || null;
+    if (!sidebar) return null;
+
+    // “最近”和“项目”可能各自使用一个 aside，取共同的侧栏容器。
+    const sections = new Set(findSectionHeadings(sidebar).map(({ section }) => section));
+    const missingSection = sections.has('recent') && !sections.has('projects') ? 'projects'
+      : sections.has('projects') && !sections.has('recent') ? 'recent' : null;
+    if (!missingSection) return sidebar;
+    for (let parent = sidebar.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+      if (parent.matches('main, [role="main"]') || parent.querySelector('main, [role="main"]')) break;
+      if (findSectionHeadings(parent).some(({ section, node }) =>
+        section === missingSection && !sidebar.contains(node))) return parent;
+    }
+    return sidebar;
   }
 
   function scheduleDecorate() {
@@ -1541,10 +1587,17 @@
     scheduleDecorate();
   }
 
-  function scheduleSidebarCheck() {
-    if (state.sidebar?.isConnected) return;
-    clearTimeout(state.sidebarTimer);
-    state.sidebarTimer = setTimeout(attachSidebarObserver, 50);
+  function scheduleSidebarCheck(records) {
+    if (state.sidebarTimer !== null) return;
+    const sidebar = state.sidebar;
+    const nearbySectionAdded = sidebar?.isConnected && records.some(({ target, addedNodes }) =>
+      target !== sidebar && target !== document.body && target.contains(sidebar) &&
+      [...addedNodes].some((node) => node.nodeType === 1 && findSectionHeadings(node).length));
+    if (sidebar?.isConnected && !nearbySectionAdded) return;
+    state.sidebarTimer = setTimeout(() => {
+      state.sidebarTimer = null;
+      attachSidebarObserver();
+    }, 50);
   }
 
   function detectColorScheme() {
