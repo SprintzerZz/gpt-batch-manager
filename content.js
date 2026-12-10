@@ -4,10 +4,27 @@
   let language = 'zh-CN';
   let uiStyle = 'retro';
   let uiAccent = 'paper';
+  let retroAccent = 'paper';
+  let modernAccent = 'mono';
   let showFolderTags = false;
   let enableStarred = false;
+  let settingsUpdatedAt = 0;
   const RETRO_ACCENTS = ['paper', 'mac', 'amber'];
   const MODERN_ACCENTS = ['mono', 'blue', 'indigo'];
+  const SETTINGS_CACHE_KEY = 'gbm:settings:v1';
+  const STARRED_CACHE_KEY = 'gbm:starred:v1';
+  const SETTING_KEYS = [
+    'language',
+    'uiStyle',
+    'uiAccent',
+    'retroAccent',
+    'modernAccent',
+    'showFolderTags',
+    'enableStarred',
+    'starredCollapsed',
+    'settingsUpdatedAt'
+  ];
+  const touchedSettingKeys = new Set();
   const t = (chinese, english) => language === 'en' ? english : chinese;
 
   const state = {
@@ -496,13 +513,38 @@
     return map;
   }
 
-  function persistStarred() {
-    const storage = globalThis.chrome?.storage?.local;
-    if (!storage) return;
+  function serializeStarredMap() {
     const payload = {};
     for (const [id, entry] of state.starred) {
       payload[id] = entry;
     }
+    return payload;
+  }
+
+  function writeLocalStarredCache(payload) {
+    try {
+      localStorage.setItem(STARRED_CACHE_KEY, JSON.stringify(payload));
+    } catch {
+      // 忽略受限环境下的 localStorage 写入失败。
+    }
+  }
+
+  function readLocalStarredCache() {
+    try {
+      const raw = localStorage.getItem(STARRED_CACHE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function persistStarred() {
+    const payload = serializeStarredMap();
+    writeLocalStarredCache(payload);
+    const storage = globalThis.chrome?.storage?.local;
+    if (!storage?.set) return;
     storage.set({ starredConversations: payload }).catch(() => {});
   }
 
@@ -682,6 +724,8 @@
     header.querySelector('.gbm-starred-section__count').textContent = String(visibleItems.length);
     header.addEventListener('click', () => {
       state.starredCollapsed = !state.starredCollapsed;
+      touchedSettingKeys.add('starredCollapsed');
+      persistSettingsPatch({ starredCollapsed: state.starredCollapsed });
       renderStarredSection();
     });
 
@@ -1937,12 +1981,99 @@
     }
   }
 
-  function applyAppearance(nextStyle, nextAccent) {
+  function hasStoredSettings(raw) {
+    return Boolean(raw && typeof raw === 'object' && SETTING_KEYS.some((key) => raw[key] !== undefined));
+  }
+
+  function currentSettingsPayload() {
+    return {
+      language,
+      uiStyle,
+      uiAccent,
+      retroAccent,
+      modernAccent,
+      showFolderTags,
+      enableStarred,
+      starredCollapsed: state.starredCollapsed,
+      settingsUpdatedAt
+    };
+  }
+
+  function writeLocalSettingsCache() {
+    try {
+      localStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(currentSettingsPayload()));
+    } catch {
+      // 忽略受限环境下的 localStorage 写入失败。
+    }
+  }
+
+  function readLocalSettingsCache() {
+    try {
+      const raw = localStorage.getItem(SETTINGS_CACHE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return hasStoredSettings(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function readStorageKeys(area, keys) {
+    if (!area?.get) return null;
+    try {
+      const data = await area.get(keys);
+      return data && typeof data === 'object' ? data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeStoragePayload(area, payload) {
+    if (!area?.set) return;
+    try {
+      Promise.resolve(area.set(payload)).catch(() => {});
+    } catch {
+      // 忽略测试桩或受限存储写入失败。
+    }
+  }
+
+  function persistSettingsPatch(patch = {}) {
+    settingsUpdatedAt = Date.now();
+    const payload = { ...currentSettingsPayload(), ...patch, settingsUpdatedAt };
+    writeLocalSettingsCache();
+    const storage = globalThis.chrome?.storage;
+    writeStoragePayload(storage?.local, payload);
+    writeStoragePayload(storage?.sync, payload);
+  }
+
+  function pickAuthoritativeSettings(localData, syncData, cacheData) {
+    const localHas = hasStoredSettings(localData);
+    const syncHas = hasStoredSettings(syncData);
+    const localTs = Number.isFinite(localData?.settingsUpdatedAt) ? localData.settingsUpdatedAt : 0;
+    const syncTs = Number.isFinite(syncData?.settingsUpdatedAt) ? syncData.settingsUpdatedAt : 0;
+    if (localHas && syncHas) {
+      if (syncTs > localTs) {
+        return { source: 'sync', raw: { ...localData, ...syncData } };
+      }
+      return { source: 'local', raw: { ...syncData, ...localData } };
+    }
+    if (localHas) return { source: 'local', raw: localData };
+    if (syncHas) return { source: 'sync', raw: syncData };
+    if (hasStoredSettings(cacheData)) return { source: 'cache', raw: cacheData };
+    return { source: 'default', raw: {} };
+  }
+
+  function applyAppearance(nextStyle, nextAccent, nextRetroAccent, nextModernAccent) {
     if (nextStyle !== undefined) {
       uiStyle = nextStyle === 'modern' ? 'modern' : 'retro';
     }
+    if (RETRO_ACCENTS.includes(nextRetroAccent)) retroAccent = nextRetroAccent;
+    if (MODERN_ACCENTS.includes(nextModernAccent)) modernAccent = nextModernAccent;
+    if (RETRO_ACCENTS.includes(nextAccent)) retroAccent = nextAccent;
+    if (MODERN_ACCENTS.includes(nextAccent)) modernAccent = nextAccent;
     const allowed = uiStyle === 'modern' ? MODERN_ACCENTS : RETRO_ACCENTS;
-    const candidate = nextAccent !== undefined ? nextAccent : uiAccent;
+    const preferred = uiStyle === 'modern' ? modernAccent : retroAccent;
+    const candidate = allowed.includes(nextAccent) ? nextAccent : preferred;
     uiAccent = allowed.includes(candidate) ? candidate : allowed[0];
     document.documentElement.dataset.gbmStyle = uiStyle;
     document.documentElement.dataset.gbmAccent = uiAccent;
@@ -1968,8 +2099,49 @@
     if (state.sidebar?.isConnected) scheduleDecorate();
   }
 
+  function applyStarredCollapsed(nextCollapsed) {
+    const normalized = Boolean(nextCollapsed);
+    if (normalized === state.starredCollapsed) return;
+    state.starredCollapsed = normalized;
+    if (enableStarred && state.sidebar?.isConnected) renderStarredSection();
+  }
+
+  function applySettingsPatch(patch = {}, { markTouched = false, respectTouched = false } = {}) {
+    if (!patch || typeof patch !== 'object') return;
+    const allow = (key) => patch[key] !== undefined && (!respectTouched || !touchedSettingKeys.has(key));
+    if (markTouched) {
+      for (const key of SETTING_KEYS) {
+        if (patch[key] !== undefined) touchedSettingKeys.add(key);
+      }
+    }
+    if (Number.isFinite(patch.settingsUpdatedAt) && patch.settingsUpdatedAt > settingsUpdatedAt) {
+      settingsUpdatedAt = patch.settingsUpdatedAt;
+    }
+    const styleVal = allow('uiStyle') ? patch.uiStyle : undefined;
+    const accentVal = allow('uiAccent') ? patch.uiAccent : undefined;
+    const retroVal = allow('retroAccent') ? patch.retroAccent : undefined;
+    const modernVal = allow('modernAccent') ? patch.modernAccent : undefined;
+    if (styleVal !== undefined || accentVal !== undefined || retroVal !== undefined || modernVal !== undefined) {
+      applyAppearance(styleVal, accentVal, retroVal, modernVal);
+    }
+    if (allow('showFolderTags')) applyTagPreference(patch.showFolderTags);
+    if (allow('enableStarred')) applyStarredPreference(patch.enableStarred);
+    if (allow('starredCollapsed')) applyStarredCollapsed(patch.starredCollapsed);
+    if (allow('language')) applyLanguage(patch.language);
+  }
+
   function init() {
-    applyAppearance(uiStyle, uiAccent);
+    // 优先同步恢复本地缓存设置，避免新打开窗口首帧闪回默认样式。
+    const cachedSettings = readLocalSettingsCache();
+    if (cachedSettings) {
+      applySettingsPatch(cachedSettings);
+    } else {
+      applyAppearance(uiStyle, uiAccent, retroAccent, modernAccent);
+    }
+    const cachedStarred = readLocalStarredCache();
+    if (cachedStarred) {
+      state.starred = normalizeStarredMap(cachedStarred);
+    }
     syncColorScheme();
     state.themeObserver = new MutationObserver(syncColorScheme);
     state.themeObserver.observe(document.documentElement, {
@@ -1981,34 +2153,25 @@
 
     ensureToolbar();
     const storage = globalThis.chrome?.storage;
-    if (storage?.local) {
-      let changed = false;
+    if (storage?.local || storage?.sync) {
       let starredLoadedFromEvent = false;
       const receiveSettings = (patch = {}) => {
-        changed = true;
-        if (patch.language !== undefined) applyLanguage(patch.language);
-        if (patch.uiStyle !== undefined || patch.uiAccent !== undefined) {
-          applyAppearance(patch.uiStyle, patch.uiAccent);
-        }
-        if (patch.showFolderTags !== undefined) {
-          applyTagPreference(patch.showFolderTags);
-        }
-        if (patch.enableStarred !== undefined) {
-          applyStarredPreference(patch.enableStarred);
-        }
+        const incomingTs = Number.isFinite(patch.settingsUpdatedAt) ? patch.settingsUpdatedAt : 0;
+        if (incomingTs && settingsUpdatedAt && incomingTs < settingsUpdatedAt) return;
+        applySettingsPatch(patch, { markTouched: true });
+        writeLocalSettingsCache();
       };
-      storage.onChanged.addListener((changes, area) => {
-        if (area !== 'local') return;
+      storage.onChanged?.addListener((changes, area) => {
+        if (area !== 'local' && area !== 'sync') return;
         const patch = {};
-        if (changes.language) patch.language = changes.language.newValue;
-        if (changes.uiStyle) patch.uiStyle = changes.uiStyle.newValue;
-        if (changes.uiAccent) patch.uiAccent = changes.uiAccent.newValue;
-        if (changes.showFolderTags) patch.showFolderTags = changes.showFolderTags.newValue;
-        if (changes.enableStarred) patch.enableStarred = changes.enableStarred.newValue;
+        for (const key of SETTING_KEYS) {
+          if (changes[key]) patch[key] = changes[key].newValue;
+        }
         if (Object.keys(patch).length) receiveSettings(patch);
-        if (changes.starredConversations) {
+        if (area === 'local' && changes.starredConversations) {
           starredLoadedFromEvent = true;
           state.starred = normalizeStarredMap(changes.starredConversations.newValue);
+          writeLocalStarredCache(serializeStarredMap());
           if (enableStarred && state.sidebar?.isConnected) scheduleDecorate();
         }
       });
@@ -2019,23 +2182,44 @@
           respond({ ok: true, language });
         } else if (message?.type === 'gbm:set-settings') {
           receiveSettings(message);
-          respond({ ok: true, language, uiStyle, uiAccent, showFolderTags, enableStarred });
+          respond({
+            ok: true,
+            language,
+            uiStyle,
+            uiAccent,
+            retroAccent,
+            modernAccent,
+            showFolderTags,
+            enableStarred,
+            starredCollapsed: state.starredCollapsed
+          });
         }
       });
-      storage.local.get([
-        'language', 'uiStyle', 'uiAccent', 'showFolderTags', 'enableStarred', 'starredConversations'
-      ]).then((stored) => {
-        if (!starredLoadedFromEvent && !state.starredTouched && stored.starredConversations) {
-          state.starred = normalizeStarredMap(stored.starredConversations);
+      Promise.all([
+        readStorageKeys(storage.local, [...SETTING_KEYS, 'starredConversations']),
+        readStorageKeys(storage.sync, SETTING_KEYS)
+      ]).then(([localRaw, syncRaw]) => {
+        if (!starredLoadedFromEvent && !state.starredTouched) {
+          if (localRaw && 'starredConversations' in localRaw) {
+            state.starred = normalizeStarredMap(localRaw.starredConversations);
+            writeLocalStarredCache(serializeStarredMap());
+          } else if (cachedStarred && state.starred.size) {
+            writeStoragePayload(storage.local, { starredConversations: serializeStarredMap() });
+          }
         }
-        if (!changed) {
-          applyAppearance(stored.uiStyle, stored.uiAccent);
-          applyTagPreference(stored.showFolderTags);
-          applyStarredPreference(stored.enableStarred);
-          applyLanguage(stored.language);
-        } else if (enableStarred && state.sidebar?.isConnected) {
-          scheduleDecorate();
+        const picked = pickAuthoritativeSettings(localRaw, syncRaw, cachedSettings);
+        if (picked.source !== 'default') {
+          applySettingsPatch(picked.raw, { respectTouched: true });
+          writeLocalSettingsCache();
+          const payload = currentSettingsPayload();
+          if (picked.source === 'sync' || picked.source === 'cache') {
+            writeStoragePayload(storage.local, payload);
+          }
+          if (picked.source === 'local' || picked.source === 'cache') {
+            writeStoragePayload(storage.sync, payload);
+          }
         }
+        if (state.sidebar?.isConnected) scheduleDecorate();
       }).catch(() => {});
     }
     attachSidebarObserver();

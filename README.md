@@ -22,6 +22,11 @@
 
 GPT Batch Manager 是一款轻量的 Chrome / Edge 扩展。在 ChatGPT 侧栏勾选多条对话，即可批量归档、删除、移动到项目或导出列表。
 
+### v0.2.36 更新内容
+
+- **全面增强用户设置持久化与跨窗口记忆**：完整保存界面模式、复古/现代各自配色、语言、「文件夹内显示标签」、「开启标星功能」以及「已标星」分组的折叠状态（`starredCollapsed`），同时写入 `chrome.storage.local`、`chrome.storage.sync` 与本地首帧缓存，再次打开设置弹窗或新 ChatGPT 窗口时零闪回自动恢复。
+- **修复恢复竞态与弹窗交互阻塞**：改为按字段粒度合并异步恢复与实时变更，双路监听 `local` / `sync` 存储同步，并在设置弹窗加载完成后立即解锁控件与串行保存。
+
 ### v0.2.35 更新内容
 
 - **新增对话标星功能（可在设置中开启）**：在扩展弹窗「功能选项」中新增「开启标星功能」开关（默认关闭）。开启后，侧栏每条对话旁增加星标按钮（点击不触发跳转、同对话双端同步），并在侧栏顶部自动挂载可折叠的「已标星」快捷分组。
@@ -97,6 +102,11 @@ Chrome 用户可直接从 [Chrome 网上应用店](https://chromewebstore.google
 Attach `gpt-batch-manager-v<version>.zip` to a published GitHub release. The version must match the tag and the ZIP's `manifest.json`. The Chrome Web Store workflow uploads the package and submits it for review. After approval, publish it from the store dashboard. Running the workflow manually only checks store access.
 
 GPT Batch Manager is a lightweight Chrome and Edge extension for organizing ChatGPT conversations. Select multiple chats directly in the sidebar to archive or delete them, move them to a project, or export a list.
+
+### What's New in v0.2.36
+
+- **Resilient cross-window settings persistence**: Persists interface mode, per-mode palettes, language, folder-tag toggle, starred toggle, and the Starred section collapsed state (`starredCollapsed`) across `chrome.storage.local`, `chrome.storage.sync`, and a synchronous local cache so reopening the popup or a new ChatGPT window immediately restores your last settings without flicker.
+- **Race-free restoration & responsive popup**: Switched content-script restoration to per-field tracking, added live sync listeners for both `local` and `sync` storage areas, unlocked popup controls immediately after loading settings, and serialized rapid saves.
 
 ### What's New in v0.2.35
 

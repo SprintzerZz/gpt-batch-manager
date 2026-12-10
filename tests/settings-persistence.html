@@ -1,0 +1,223 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Settings persistence across windows smoke test</title>
+<div id="mount"></div>
+<div id="result">PENDING</div>
+<script>
+  const mode = new URLSearchParams(location.search).get('mode') || 'content-restore';
+
+  if (mode === 'popup-reopen') {
+    const localStore = {};
+    const syncStore = {};
+    const makeArea = (backing) => ({
+      get: async (keys) => {
+        const list = Array.isArray(keys) ? keys : Object.keys(backing);
+        const out = {};
+        for (const k of list) if (k in backing) out[k] = backing[k];
+        return out;
+      },
+      set: async (patch) => { Object.assign(backing, patch); }
+    });
+    const mountPopup = () => new Promise((resolve, reject) => {
+      const frame = document.createElement('iframe');
+      frame.style.cssText = 'width:360px;height:620px;border:0';
+      document.getElementById('mount').replaceChildren(frame);
+      fetch('../popup.html').then((r) => r.text()).then((html) => {
+        const doc = frame.contentDocument;
+        frame.contentWindow.chrome = {
+          runtime: { getManifest: () => ({ version: '0.2.35' }) },
+          storage: {
+            local: makeArea(localStore),
+            sync: makeArea(syncStore),
+            onChanged: { addListener: () => {} }
+          },
+          tabs: {
+            query: async () => [],
+            sendMessage: async () => ({ ok: false })
+          }
+        };
+        const patched = html.replace('<script src="popup.js"><\/script>', '<script src="../popup.js"><\/script>');
+        doc.open();
+        doc.write(patched);
+        doc.close();
+        setTimeout(() => resolve(frame), 250);
+      }).catch(reject);
+    });
+
+    (async () => {
+      try {
+        localStorage.removeItem('gbm:settings:v1');
+        // 第一次打开设置弹窗并修改所有偏好
+        const first = await mountPopup();
+        const d1 = first.contentDocument;
+        const trigger = (el) => {
+          el.checked = true;
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        trigger(d1.querySelector('input[name="uiStyle"][value="modern"]'));
+        trigger(d1.querySelector('input[name="modernAccent"][value="blue"]'));
+        trigger(d1.getElementById('show-folder-tags'));
+        trigger(d1.getElementById('enable-starred'));
+        trigger(d1.querySelector('input[name="language"][value="en"]'));
+        await new Promise((r) => setTimeout(r, 200));
+
+        const savedToBoth = localStore.uiStyle === 'modern' && localStore.modernAccent === 'blue' &&
+          localStore.showFolderTags === true && localStore.enableStarred === true && localStore.language === 'en' &&
+          syncStore.uiStyle === 'modern' && syncStore.enableStarred === true;
+
+        // 关闭弹窗后再次打开（保留 local & sync）
+        const second = await mountPopup();
+        const d2 = second.contentDocument;
+        const reopenedOk = d2.documentElement.dataset.gbmStyle === 'modern' &&
+          d2.documentElement.dataset.gbmAccent === 'blue' &&
+          d2.documentElement.lang === 'en' &&
+          d2.querySelector('input[name="uiStyle"][value="modern"]').checked &&
+          d2.querySelector('input[name="modernAccent"][value="blue"]').checked &&
+          d2.getElementById('show-folder-tags').checked &&
+          d2.getElementById('enable-starred').checked &&
+          d2.querySelector('input[name="language"][value="en"]').checked &&
+          !d2.getElementById('style-group').disabled;
+
+        // 模拟新窗口/设备仅保留 sync（清空 local 与 localStorage）
+        for (const k of Object.keys(localStore)) delete localStore[k];
+        localStorage.removeItem('gbm:settings:v1');
+        const third = await mountPopup();
+        const d3 = third.contentDocument;
+        const syncRestoredOk = d3.documentElement.dataset.gbmStyle === 'modern' &&
+          d3.documentElement.dataset.gbmAccent === 'blue' &&
+          d3.getElementById('show-folder-tags').checked &&
+          d3.getElementById('enable-starred').checked &&
+          d3.documentElement.lang === 'en' &&
+          localStore.uiStyle === 'modern' && localStore.enableStarred === true;
+
+        const allOk = savedToBoth && reopenedOk && syncRestoredOk;
+        document.getElementById('result').textContent = allOk
+          ? 'GBM_TEST_PASS_SETTINGS'
+          : `FAIL: ${JSON.stringify({ savedToBoth, reopenedOk, syncRestoredOk, localStore, syncStore })}`;
+      } catch (err) {
+        document.getElementById('result').textContent = `FAIL: ${err.message}`;
+      }
+    })();
+  } else {
+    document.getElementById('mount').innerHTML = `
+      <nav id="sidebar">
+        <aside id="projects-sec" class="group/sidebar-expando-section">
+          <h2>项目</h2>
+          <div class="group/folder-row"><span data-marquee-content="true">Alpha</span></div>
+          <div id="folder-one" data-sidebar-item="true"><a href="/c/one">First chat</a></div>
+        </aside>
+        <aside id="recents-sec" class="group/sidebar-expando-section">
+          <h2>最近聊天</h2>
+          <div id="recent-one" data-sidebar-item="true"><a href="/c/one">First chat</a></div>
+        </aside>
+      </nav>`;
+
+    const localStore = {};
+    const syncStore = {};
+    const messageListeners = [];
+
+    if (mode === 'content-restore') {
+      localStorage.removeItem('gbm:settings:v1');
+      localStorage.removeItem('gbm:starred:v1');
+      Object.assign(syncStore, {
+        language: 'en',
+        uiStyle: 'modern',
+        uiAccent: 'indigo',
+        retroAccent: 'mac',
+        modernAccent: 'indigo',
+        showFolderTags: true,
+        enableStarred: true,
+        starredCollapsed: true,
+        settingsUpdatedAt: 2000
+      });
+    } else if (mode === 'cache-recovery') {
+      localStorage.setItem('gbm:settings:v1', JSON.stringify({
+        language: 'en',
+        uiStyle: 'modern',
+        uiAccent: 'blue',
+        retroAccent: 'amber',
+        modernAccent: 'blue',
+        showFolderTags: true,
+        enableStarred: true,
+        starredCollapsed: false,
+        settingsUpdatedAt: 3000
+      }));
+      localStorage.setItem('gbm:starred:v1', JSON.stringify({
+        'offline-star': { id: 'offline-star', title: 'Recovered star', href: '/c/offline-star', starredAt: 100 }
+      }));
+    }
+
+    const makeArea = (backing, delay = 0) => ({
+      get: async (keys) => {
+        if (delay) await new Promise((r) => setTimeout(r, delay));
+        const list = Array.isArray(keys) ? keys : Object.keys(backing);
+        const out = {};
+        for (const k of list) if (k in backing) out[k] = backing[k];
+        return out;
+      },
+      set: async (patch) => { Object.assign(backing, patch); }
+    });
+
+    window.chrome = {
+      runtime: {
+        id: 'test-ext',
+        onMessage: { addListener: (fn) => messageListeners.push(fn) }
+      },
+      storage: {
+        local: makeArea(localStore, mode === 'content-restore' ? 80 : 0),
+        sync: makeArea(syncStore, mode === 'content-restore' ? 80 : 0),
+        onChanged: { addListener: () => {} }
+      }
+    };
+
+    const linkCss = document.createElement('link');
+    linkCss.rel = 'stylesheet';
+    linkCss.href = '../styles.css';
+    document.head.appendChild(linkCss);
+
+    const script = document.createElement('script');
+    script.src = '../content.js';
+    script.onload = () => {
+      if (mode === 'content-restore') {
+        // 在异步存储返回前先发送局部语言变更，验证不会阻断其余持久化设置的恢复。
+        messageListeners.forEach((fn) => fn({ type: 'gbm:set-language', language: 'zh-CN' }, { id: 'test-ext' }, () => {}));
+        setTimeout(() => {
+          const styleOk = document.documentElement.dataset.gbmStyle === 'modern' &&
+            document.documentElement.dataset.gbmAccent === 'indigo';
+          const folderTagRestored = document.querySelector('#folder-one .gbm-project-tag')?.textContent === 'Alpha';
+          const starredSection = document.querySelector('.gbm-starred-section');
+          const starredRestored = Boolean(starredSection) &&
+            starredSection.classList.contains('gbm-starred-section--collapsed') &&
+            starredSection.querySelector('.gbm-starred-section__title')?.textContent === '已标星';
+          const backfilledLocal = localStore.uiStyle === 'modern' && localStore.uiAccent === 'indigo' &&
+            localStore.showFolderTags === true && localStore.enableStarred === true && localStore.starredCollapsed === true;
+
+          // 点击展开后应持久化 starredCollapsed=false
+          starredSection?.querySelector('.gbm-starred-section__header')?.click();
+          const expandedPersisted = !document.querySelector('.gbm-starred-section')?.classList.contains('gbm-starred-section--collapsed') &&
+            localStore.starredCollapsed === false && syncStore.starredCollapsed === false;
+          const allOk = styleOk && folderTagRestored && starredRestored && backfilledLocal && expandedPersisted;
+          document.getElementById('result').textContent = allOk
+            ? 'GBM_TEST_PASS_SETTINGS'
+            : `FAIL: ${JSON.stringify({ styleOk, folderTagRestored, starredRestored, backfilledLocal, expandedPersisted, localStore })}`;
+        }, 350);
+      } else if (mode === 'cache-recovery') {
+        const frameZeroOk = document.documentElement.dataset.gbmStyle === 'modern' &&
+          document.documentElement.dataset.gbmAccent === 'blue';
+        setTimeout(() => {
+          const section = document.querySelector('.gbm-starred-section');
+          const recoveredStar = section?.querySelector('.gbm-starred-item__link[href="/c/offline-star"] .gbm-starred-item__title')?.textContent === 'Recovered star';
+          const folderTagOk = document.querySelector('#folder-one .gbm-project-tag')?.textContent === 'Alpha';
+          const backfilledOk = localStore.uiStyle === 'modern' && localStore.uiAccent === 'blue' &&
+            localStore.enableStarred === true && syncStore.uiStyle === 'modern' &&
+            Boolean(localStore.starredConversations?.['offline-star']);
+          const allOk = frameZeroOk && recoveredStar && folderTagOk && backfilledOk;
+          document.getElementById('result').textContent = allOk
+            ? 'GBM_TEST_PASS_SETTINGS'
+            : `FAIL: ${JSON.stringify({ frameZeroOk, recoveredStar, folderTagOk, backfilledOk, localStore, syncStore })}`;
+        }, 300);
+      }
+    };
+    document.body.appendChild(script);
+  }
+</script>

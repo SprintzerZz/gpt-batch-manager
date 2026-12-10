@@ -12,6 +12,18 @@ if (version) document.getElementById('version-tag').textContent = `v${version}`;
 
 const RETRO_ACCENTS = ['paper', 'mac', 'amber'];
 const MODERN_ACCENTS = ['mono', 'blue', 'indigo'];
+const SETTINGS_CACHE_KEY = 'gbm:settings:v1';
+const SETTING_KEYS = [
+  'language',
+  'uiStyle',
+  'uiAccent',
+  'retroAccent',
+  'modernAccent',
+  'showFolderTags',
+  'enableStarred',
+  'starredCollapsed',
+  'settingsUpdatedAt'
+];
 
 let saved = {
   language: 'zh-CN',
@@ -19,11 +31,18 @@ let saved = {
   retroAccent: 'paper',
   modernAccent: 'mono',
   showFolderTags: false,
-  enableStarred: false
+  enableStarred: false,
+  starredCollapsed: false,
+  settingsUpdatedAt: 0
 };
+let saveQueue = Promise.resolve();
 
 function activeAccent(settings = saved) {
   return settings.uiStyle === 'modern' ? settings.modernAccent : settings.retroAccent;
+}
+
+function hasStoredSettings(raw) {
+  return Boolean(raw && typeof raw === 'object' && SETTING_KEYS.some((key) => raw[key] !== undefined));
 }
 
 function normalizeSettings(raw = {}) {
@@ -40,8 +59,78 @@ function normalizeSettings(raw = {}) {
     retroAccent,
     modernAccent,
     showFolderTags: Boolean(raw.showFolderTags),
-    enableStarred: Boolean(raw.enableStarred)
+    enableStarred: Boolean(raw.enableStarred),
+    starredCollapsed: Boolean(raw.starredCollapsed),
+    settingsUpdatedAt: Number.isFinite(raw.settingsUpdatedAt) ? raw.settingsUpdatedAt : 0
   };
+}
+
+function serializeSettings(settings) {
+  return {
+    language: settings.language,
+    uiStyle: settings.uiStyle,
+    uiAccent: activeAccent(settings),
+    retroAccent: settings.retroAccent,
+    modernAccent: settings.modernAccent,
+    showFolderTags: settings.showFolderTags,
+    enableStarred: settings.enableStarred,
+    starredCollapsed: settings.starredCollapsed,
+    settingsUpdatedAt: settings.settingsUpdatedAt
+  };
+}
+
+function readLocalCache() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return hasStoredSettings(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalCache(settings) {
+  try {
+    localStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(serializeSettings(settings)));
+  } catch {
+    // 忽略受限环境下的 localStorage 写入失败。
+  }
+}
+
+async function readStorageArea(area) {
+  if (!area?.get) return null;
+  try {
+    const data = await area.get(SETTING_KEYS);
+    return hasStoredSettings(data) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeStorageArea(area, payload) {
+  if (!area?.set) return false;
+  try {
+    await area.set(payload);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function pickAuthoritativeSettings(localData, syncData, cacheData) {
+  const localTs = Number.isFinite(localData?.settingsUpdatedAt) ? localData.settingsUpdatedAt : 0;
+  const syncTs = Number.isFinite(syncData?.settingsUpdatedAt) ? syncData.settingsUpdatedAt : 0;
+  if (localData && syncData) {
+    if (syncTs > localTs) {
+      return { source: 'sync', raw: { ...localData, ...syncData } };
+    }
+    return { source: 'local', raw: { ...syncData, ...localData } };
+  }
+  if (localData) return { source: 'local', raw: localData };
+  if (syncData) return { source: 'sync', raw: syncData };
+  if (cacheData) return { source: 'cache', raw: cacheData };
+  return { source: 'default', raw: {} };
 }
 
 function setControlsDisabled(disabled) {
@@ -108,8 +197,12 @@ async function applyToCurrentTab(settings) {
       language: settings.language,
       uiStyle: settings.uiStyle,
       uiAccent: activeAccent(settings),
+      retroAccent: settings.retroAccent,
+      modernAccent: settings.modernAccent,
       showFolderTags: settings.showFolderTags,
-      enableStarred: settings.enableStarred
+      enableStarred: settings.enableStarred,
+      starredCollapsed: settings.starredCollapsed,
+      settingsUpdatedAt: settings.settingsUpdatedAt
     });
     return Boolean(result?.ok || result?.language === settings.language);
   } catch {
@@ -117,34 +210,37 @@ async function applyToCurrentTab(settings) {
   }
 }
 
-async function handleSettingChange(patch) {
-  setControlsDisabled(true);
-  statusEl.textContent = '';
-  const next = normalizeSettings({ ...saved, ...patch });
-  try {
-    await chrome.storage.local.set({
-      language: next.language,
-      uiStyle: next.uiStyle,
-      uiAccent: activeAccent(next),
-      retroAccent: next.retroAccent,
-      modernAccent: next.modernAccent,
-      showFolderTags: next.showFolderTags,
-      enableStarred: next.enableStarred
-    });
+function handleSettingChange(patch) {
+  saveQueue = saveQueue.then(async () => {
+    const previous = saved;
+    const next = normalizeSettings({ ...saved, ...patch, settingsUpdatedAt: Date.now() });
+    const payload = serializeSettings(next);
     saved = next;
+    writeLocalCache(saved);
     render();
+    statusEl.textContent = '';
+
+    const storage = globalThis.chrome?.storage;
+    const [localOk, syncOk] = await Promise.all([
+      writeStorageArea(storage?.local, payload),
+      writeStorageArea(storage?.sync, payload)
+    ]);
+    if (!localOk && !syncOk && storage?.local) {
+      saved = previous;
+      writeLocalCache(saved);
+      render();
+      statusEl.textContent = saved.language === 'en'
+        ? 'Could not save — try again'
+        : '保存失败，请重试';
+      return;
+    }
+
     const applied = await applyToCurrentTab(saved);
     statusEl.textContent = saved.language === 'en'
-      ? applied ? 'Applied to this tab' : 'Saved — refresh ChatGPT if it is open'
-      : applied ? '已应用到当前标签页' : '已保存，如已打开 ChatGPT 请刷新页面';
-  } catch {
-    render();
-    statusEl.textContent = saved.language === 'en'
-      ? 'Could not save — try again'
-      : '保存失败，请重试';
-  } finally {
-    setControlsDisabled(false);
-  }
+      ? applied ? 'Saved and applied to this tab' : 'Saved — remembered on next open'
+      : applied ? '已保存并应用到当前标签页' : '已保存，下次打开自动记忆';
+  });
+  return saveQueue;
 }
 
 styleGroup.addEventListener('change', ({ target }) => {
@@ -166,19 +262,61 @@ languageGroup.addEventListener('change', ({ target }) => {
 });
 
 async function init() {
-  try {
-    const stored = await chrome.storage.local.get([
-      'language', 'uiStyle', 'uiAccent', 'retroAccent', 'modernAccent', 'showFolderTags', 'enableStarred'
-    ]);
-    saved = normalizeSettings(stored);
+  const cached = readLocalCache();
+  if (cached) {
+    saved = normalizeSettings(cached);
     render();
+  }
+  try {
+    const storage = globalThis.chrome?.storage;
+    const [localData, syncData] = await Promise.all([
+      readStorageArea(storage?.local),
+      readStorageArea(storage?.sync)
+    ]);
+    const picked = pickAuthoritativeSettings(localData, syncData, cached);
+    saved = normalizeSettings(picked.raw);
+    writeLocalCache(saved);
+    render();
+    setControlsDisabled(false);
+
+    // 若其中一侧存储为空或过期，自动补全以保证新窗口/跨设备打开时立即恢复。
+    if (picked.source !== 'default') {
+      const payload = serializeSettings(saved);
+      if (picked.source === 'sync' || picked.source === 'cache') {
+        void writeStorageArea(storage?.local, payload);
+      }
+      if (picked.source === 'local' || picked.source === 'cache') {
+        void writeStorageArea(storage?.sync, payload);
+      }
+    }
+
+    if (storage?.onChanged) {
+      storage.onChanged.addListener((changes, area) => {
+        if (area !== 'local' && area !== 'sync') return;
+        const patch = {};
+        let touched = false;
+        for (const key of SETTING_KEYS) {
+          if (changes[key]) {
+            patch[key] = changes[key].newValue;
+            touched = true;
+          }
+        }
+        if (!touched) return;
+        const incomingTs = Number.isFinite(patch.settingsUpdatedAt) ? patch.settingsUpdatedAt : 0;
+        if (incomingTs && saved.settingsUpdatedAt && incomingTs < saved.settingsUpdatedAt) return;
+        saved = normalizeSettings({ ...saved, ...patch });
+        writeLocalCache(saved);
+        render();
+      });
+    }
+
     if (!await applyToCurrentTab(saved)) {
       statusEl.textContent = saved.language === 'en'
-        ? 'Refresh ChatGPT if it is open'
-        : '如已打开 ChatGPT，请刷新页面';
+        ? 'Settings remembered across windows'
+        : '已记住上次设置，打开 ChatGPT 自动生效';
     }
-    setControlsDisabled(false);
   } catch {
+    setControlsDisabled(false);
     statusEl.textContent = '无法读取设置 / Could not load settings';
   }
 }
