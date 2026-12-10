@@ -1,0 +1,136 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Starred conversations feature smoke test</title>
+<nav id="sidebar">
+  <div id="top-actions"><button type="button">新聊天</button></div>
+  <aside id="projects-sec" class="group/sidebar-expando-section">
+    <h2>项目</h2>
+    <div class="group/folder-row"><span data-marquee-content="true">Alpha</span></div>
+    <div id="folder-one" data-sidebar-item="true"><a href="/c/one">First chat</a></div>
+  </aside>
+  <aside id="recents-sec" class="group/sidebar-expando-section">
+    <h2>最近聊天</h2>
+    <div id="recent-one" data-sidebar-item="true"><a href="/c/one">First chat</a></div>
+    <div id="recent-two" data-sidebar-item="true"><a href="/c/two">Second chat</a></div>
+  </aside>
+</nav>
+<div id="result">PENDING</div>
+<script>
+  const messageListeners = [];
+  const storageData = {
+    showFolderTags: false,
+    enableStarred: false,
+    starredConversations: {
+      'offline-star': {
+        id: 'offline-star',
+        title: 'Older starred chat',
+        href: '/c/offline-star',
+        starredAt: 1000
+      }
+    }
+  };
+  window.chrome = {
+    runtime: {
+      id: 'test-ext',
+      onMessage: { addListener: (fn) => messageListeners.push(fn) }
+    },
+    storage: {
+      local: {
+        get: async (keys) => {
+          const out = {};
+          for (const key of keys) if (key in storageData) out[key] = storageData[key];
+          return out;
+        },
+        set: async (patch) => {
+          Object.assign(storageData, patch);
+        }
+      },
+      onChanged: { addListener: () => {} }
+    }
+  };
+  let liveLinkClicks = 0;
+  let accidentalNav = false;
+  document.querySelectorAll('#sidebar a[href*="/c/"]').forEach((anchor) => {
+    anchor.addEventListener('click', (event) => {
+      event.preventDefault();
+      if (anchor.getAttribute('href') === '/c/one') liveLinkClicks += 1;
+      else accidentalNav = true;
+    });
+  });
+</script>
+<link rel="stylesheet" href="../styles.css">
+<script src="../content.js"></script>
+<script>
+  setTimeout(() => {
+    const defaultOffOk = !document.querySelector('.gbm-starred-section') &&
+      document.querySelectorAll('.gbm-star-btn').length === 0 &&
+      !document.querySelector('#folder-one .gbm-project-tag') &&
+      document.querySelector('#recent-one .gbm-project-tag')?.textContent === 'Alpha';
+
+    messageListeners.forEach((fn) => fn({ type: 'gbm:set-settings', enableStarred: true }, { id: 'test-ext' }, () => {}));
+    setTimeout(() => {
+      const section = document.querySelector('.gbm-starred-section');
+      const projectsSec = document.getElementById('projects-sec');
+      const mountedAboveProjects = Boolean(section && section.nextElementSibling === projectsSec);
+      const starButtons = document.querySelectorAll('.gbm-star-btn');
+      const offlineShown = section?.querySelector('.gbm-starred-item__link[href="/c/offline-star"] .gbm-starred-item__title')?.textContent === 'Older starred chat';
+      const enabledOk = mountedAboveProjects && starButtons.length === 3 && offlineShown &&
+        section.querySelector('.gbm-starred-section__count')?.textContent === '1';
+
+      // 点击最近聊天里的星标按钮，不应触发链接导航，且同 ID 对话双端同步点亮
+      const recentStar = document.querySelector('#recent-one .gbm-star-btn');
+      const folderStar = document.querySelector('#folder-one .gbm-star-btn');
+      recentStar.click();
+
+      const afterStarSection = document.querySelector('.gbm-starred-section');
+      const syncedBoth = recentStar.getAttribute('aria-pressed') === 'true' &&
+        folderStar.getAttribute('aria-pressed') === 'true' &&
+        liveLinkClicks === 0 && !accidentalNav;
+      const starredItemLink = afterStarSection?.querySelector('.gbm-starred-item__link[href="/c/one"]');
+      const starredCountTwo = afterStarSection?.querySelector('.gbm-starred-section__count')?.textContent === '2';
+      const starredHasTag = starredItemLink?.querySelector('.gbm-project-tag')?.textContent === 'Alpha';
+      const persistedStar = Boolean(storageData.starredConversations?.one && storageData.starredConversations?.['offline-star']);
+
+      // 点击星标列表中的已加载对话，应走侧栏原链接 SPA 点击
+      starredItemLink?.click();
+      const spaNavigated = liveLinkClicks === 1;
+
+      // 折叠与展开已标星分组
+      const header = afterStarSection.querySelector('.gbm-starred-section__header');
+      header.click();
+      const collapsedOk = document.querySelector('.gbm-starred-section')?.classList.contains('gbm-starred-section--collapsed');
+      document.querySelector('.gbm-starred-section__header').click();
+      const expandedOk = !document.querySelector('.gbm-starred-section')?.classList.contains('gbm-starred-section--collapsed');
+
+      // 在已标星分组中点击取消标星
+      document.querySelector('.gbm-starred-item__link[href="/c/one"]')?.previousElementSibling?.click();
+      const unstarredOk = recentStar.getAttribute('aria-pressed') === 'false' &&
+        folderStar.getAttribute('aria-pressed') === 'false' &&
+        document.querySelector('.gbm-starred-section__count')?.textContent === '1' &&
+        !storageData.starredConversations?.one &&
+        Boolean(storageData.starredConversations?.['offline-star']);
+
+      // 关闭开关后立刻移除 UI，但保留本地数据
+      messageListeners.forEach((fn) => fn({ type: 'gbm:set-settings', enableStarred: false }, { id: 'test-ext' }, () => {}));
+      setTimeout(() => {
+        const disabledClean = !document.querySelector('.gbm-starred-section') &&
+          document.querySelectorAll('.gbm-star-btn').length === 0 &&
+          Boolean(storageData.starredConversations?.['offline-star']);
+
+        // 再次开启应恢复离线标星项
+        messageListeners.forEach((fn) => fn({ type: 'gbm:set-settings', enableStarred: true }, { id: 'test-ext' }, () => {}));
+        setTimeout(() => {
+          const restoredOk = Boolean(document.querySelector('.gbm-starred-section')) &&
+            document.querySelector('.gbm-starred-section__count')?.textContent === '1' &&
+            document.querySelectorAll('.gbm-star-btn').length === 3;
+          const allOk = defaultOffOk && enabledOk && syncedBoth && starredCountTwo &&
+            starredHasTag && persistedStar && spaNavigated && collapsedOk && expandedOk &&
+            unstarredOk && disabledClean && restoredOk;
+          document.getElementById('result').textContent = allOk
+            ? 'GBM_TEST_PASS_STARRED'
+            : `FAIL: ${JSON.stringify({ defaultOffOk, enabledOk, syncedBoth, starredCountTwo, starredHasTag, persistedStar, spaNavigated, collapsedOk, expandedOk, unstarredOk, disabledClean, restoredOk })}`;
+        }, 150);
+      }, 150);
+    }, 150);
+  }, 250);
+</script>

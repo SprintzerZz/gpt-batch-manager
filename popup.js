@@ -4,6 +4,7 @@ const styleGroup = document.getElementById('style-group');
 const accentGroup = document.getElementById('accent-group');
 const displayGroup = document.getElementById('display-group');
 const folderTagsInput = document.getElementById('show-folder-tags');
+const enableStarredInput = document.getElementById('enable-starred');
 const languageGroup = document.getElementById('language');
 const statusEl = document.getElementById('status');
 const version = globalThis.chrome?.runtime?.getManifest?.().version;
@@ -17,7 +18,8 @@ let saved = {
   uiStyle: 'retro',
   retroAccent: 'paper',
   modernAccent: 'mono',
-  showFolderTags: false
+  showFolderTags: false,
+  enableStarred: false
 };
 
 function activeAccent(settings = saved) {
@@ -37,7 +39,8 @@ function normalizeSettings(raw = {}) {
     uiStyle,
     retroAccent,
     modernAccent,
-    showFolderTags: Boolean(raw.showFolderTags)
+    showFolderTags: Boolean(raw.showFolderTags),
+    enableStarred: Boolean(raw.enableStarred)
   };
 }
 
@@ -76,11 +79,15 @@ function render() {
   document.getElementById('accent-blue-label').textContent = en ? 'Tech Blue' : '科技蓝';
   document.getElementById('accent-indigo-label').textContent = en ? 'Indigo' : '静谧紫';
 
-  document.getElementById('display-title').textContent = en ? 'Project tags' : '标签显示';
+  document.getElementById('display-title').textContent = en ? 'Features' : '功能选项';
   document.getElementById('folder-tags-label').textContent = en ? 'Show tags in folders' : '文件夹内显示标签';
   document.getElementById('folder-tags-sub').textContent = en
     ? 'Also show tags inside expanded projects'
     : '项目目录展开后的子对话也显示标签';
+  document.getElementById('starred-label').textContent = en ? 'Enable starred chats' : '开启标星功能';
+  document.getElementById('starred-sub').textContent = en
+    ? 'Star chats inline with a Starred section at top'
+    : '对话行添加星标并在侧栏顶部展示已标星';
 
   document.getElementById('language-title').textContent = en ? 'Interface language' : '界面语言';
 
@@ -88,6 +95,7 @@ function render() {
   accentGroup.querySelector(`input[name="retroAccent"][value="${saved.retroAccent}"]`).checked = true;
   accentGroup.querySelector(`input[name="modernAccent"][value="${saved.modernAccent}"]`).checked = true;
   folderTagsInput.checked = saved.showFolderTags;
+  enableStarredInput.checked = saved.enableStarred;
   languageGroup.querySelector(`input[value="${saved.language}"]`).checked = true;
 }
 
@@ -100,7 +108,8 @@ async function applyToCurrentTab(settings) {
       language: settings.language,
       uiStyle: settings.uiStyle,
       uiAccent: activeAccent(settings),
-      showFolderTags: settings.showFolderTags
+      showFolderTags: settings.showFolderTags,
+      enableStarred: settings.enableStarred
     });
     return Boolean(result?.ok || result?.language === settings.language);
   } catch {
@@ -119,7 +128,8 @@ async function handleSettingChange(patch) {
       uiAccent: activeAccent(next),
       retroAccent: next.retroAccent,
       modernAccent: next.modernAccent,
-      showFolderTags: next.showFolderTags
+      showFolderTags: next.showFolderTags,
+      enableStarred: next.enableStarred
     });
     saved = next;
     render();
@@ -148,6 +158,7 @@ accentGroup.addEventListener('change', ({ target }) => {
 
 displayGroup.addEventListener('change', ({ target }) => {
   if (target.name === 'showFolderTags') void handleSettingChange({ showFolderTags: target.checked });
+  else if (target.name === 'enableStarred') void handleSettingChange({ enableStarred: target.checked });
 });
 
 languageGroup.addEventListener('change', ({ target }) => {
@@ -157,7 +168,7 @@ languageGroup.addEventListener('change', ({ target }) => {
 async function init() {
   try {
     const stored = await chrome.storage.local.get([
-      'language', 'uiStyle', 'uiAccent', 'retroAccent', 'modernAccent', 'showFolderTags'
+      'language', 'uiStyle', 'uiAccent', 'retroAccent', 'modernAccent', 'showFolderTags', 'enableStarred'
     ]);
     saved = normalizeSettings(stored);
     render();

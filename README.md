@@ -22,6 +22,11 @@
 
 GPT Batch Manager 是一款轻量的 Chrome / Edge 扩展。在 ChatGPT 侧栏勾选多条对话，即可批量归档、删除、移动到项目或导出列表。
 
+### v0.2.35 更新内容
+
+- **新增对话标星功能（可在设置中开启）**：在扩展弹窗「功能选项」中新增「开启标星功能」开关（默认关闭）。开启后，侧栏每条对话旁增加星标按钮（点击不触发跳转、同对话双端同步），并在侧栏顶部自动挂载可折叠的「已标星」快捷分组。
+- **跨分页直达与全主题适配**：顶部「已标星」分组支持直接打开已加载或历史未加载的标星对话、显示对应项目彩色标签、支持多标签页实时同步以及批量删除后自动清理；完整适配复古 / 现代双模式与明暗主题。
+
 ### v0.2.34 更新内容
 
 - 「最近」中已识别项目归属的对话默认显示文件夹标签。「文件夹内显示标签」开关仍可控制已识别的项目区内的标签。
@@ -92,6 +97,11 @@ Chrome 用户可直接从 [Chrome 网上应用店](https://chromewebstore.google
 Attach `gpt-batch-manager-v<version>.zip` to a published GitHub release. The version must match the tag and the ZIP's `manifest.json`. The Chrome Web Store workflow uploads the package and submits it for review. After approval, publish it from the store dashboard. Running the workflow manually only checks store access.
 
 GPT Batch Manager is a lightweight Chrome and Edge extension for organizing ChatGPT conversations. Select multiple chats directly in the sidebar to archive or delete them, move them to a project, or export a list.
+
+### What's New in v0.2.35
+
+- **Optional conversation starring**: Added an **Enable starred chats** toggle under **Features** in the extension popup (off by default). When enabled, each sidebar conversation displays an inline star button synced across duplicate rows, paired with a collapsible **Starred** quick-access section at the top of the sidebar.
+- **Cross-page access & theme sync**: Clicking a starred item switches smoothly via the live sidebar link or opens older unloaded conversations directly, preserves project color tags, syncs across tabs via `chrome.storage.local`, cleans up confirmed deletions, and matches both Retro and Modern light/dark themes.
 
 ### What's New in v0.2.34
 

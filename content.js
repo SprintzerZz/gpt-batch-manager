@@ -5,6 +5,7 @@
   let uiStyle = 'retro';
   let uiAccent = 'paper';
   let showFolderTags = false;
+  let enableStarred = false;
   const RETRO_ACCENTS = ['paper', 'mac', 'amber'];
   const MODERN_ACCENTS = ['mono', 'blue', 'indigo'];
   const t = (chinese, english) => language === 'en' ? english : chinese;
@@ -36,7 +37,12 @@
     checkedProjectIds: new Set(),
     apiProjects: [],
     apiProjectsAt: 0,
-    apiProjectsPromise: null
+    apiProjectsPromise: null,
+    starred: new Map(),
+    starredCollapsed: false,
+    starredSection: null,
+    starredSignature: '',
+    starredTouched: false
   };
 
   // 同时兼容 /c/id 和 https://chatgpt.com/c/id 两种链接形式。
@@ -44,6 +50,8 @@
   const ORIGIN = window.location.origin;
   const BATCH_CONCURRENCY = 4;
   const LIST_PAGE_SIZE = 100;
+  const STAR_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2.6 15.09 8.86 22 9.87 17 14.74 18.18 21.62 12 18.37 5.82 21.62 7 14.74 2 9.87 8.91 8.86 12 2.6"/></svg>';
+  const CHEVRON_ICON_SVG = '<svg class="gbm-starred-section__chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
   const HEADING_SELECTOR = 'span, div, p, h1, h2, h3, h4, h5, h6, button, summary, header, label, [role="heading"]';
   const RECENT_HEADING_RE = /^(最近|最近聊天|最近对话|最近会话|最近使用|你的聊天|你的对话|我的聊天|我的对话|全部聊天|全部对话|所有聊天|所有对话|其他聊天|个人聊天|聊天记录|聊天列表|聊天|对话|历史记录|历史对话|历史|今天|昨天|本周|上周|本月|上月|更早|前\s*\d+\s*天|过去\s*\d+\s*天|最近\s*\d+\s*天|\d{4}\s*年\s*\d{1,2}\s*月|Recents?|Recent chats?|Recent conversations?|Your chats?|My chats?|All chats?|Chats?|Conversations?|History|Today|Yesterday|This week|Last week|Earlier|Older|Previous \d+ Days|Last \d+ Days|January|February|March|April|May|June|July|August|September|October|November|December)(?:\s*[\(（]?\d+[\)）]?)?$/i;
   const PROJECT_HEADING_RE = /^(项目|我的项目|Projects?)(?:\s*[\(（]?\d+[\)）]?)?$/i;
@@ -55,12 +63,12 @@
 
   function titleOf(link) {
     const copy = link.cloneNode(true);
-    copy.querySelectorAll('.gbm-project-tag').forEach((tag) => tag.remove());
+    copy.querySelectorAll('.gbm-project-tag, .gbm-star-btn').forEach((node) => node.remove());
     return (copy.textContent || '').replace(/\s+/g, ' ').trim() || 'Untitled conversation';
   }
 
   function isConversationLink(link) {
-    return link.matches(SELECTOR) && Boolean(conversationId(link));
+    return link.matches(SELECTOR) && !link.closest('.gbm-starred-section') && Boolean(conversationId(link));
   }
 
   function ensureToolbar() {
@@ -145,7 +153,7 @@
       : a.link.compareDocumentPosition(b.link) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
       .forEach((project) => projectColor(project.name));
     const links = allConversationLinks();
-    const { byLink: projectByLink, folderLinks } = projectAssignments(links, projects);
+    const { byLink: projectByLink, folderLinks, headings } = projectAssignments(links, projects);
     const allProjects = mergeProjects(projects, state.apiProjects);
     const directProjects = new Map();
     links.forEach((link) => {
@@ -168,32 +176,35 @@
       const tagProject = (showFolderTags || !folderLinks.has(link))
         ? (directProjects.get(link) || state.projectById.get(id))
         : null;
-      updateProjectTag(link, tagProject);
       const existingBox = link.querySelector('.gbm-checkbox');
       if (link.dataset.gbmReady && existingBox) {
         existingBox.title = t('选择此对话', 'Select this conversation');
         existingBox.checked = state.selected.has(id);
-        return;
+      } else {
+        link.dataset.gbmReady = '1';
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.className = 'gbm-checkbox';
+        box.title = t('选择此对话', 'Select this conversation');
+        box.checked = state.selected.has(id);
+        box.addEventListener('pointerdown', (event) => event.stopPropagation());
+        box.addEventListener('mousedown', (event) => event.stopPropagation());
+        box.addEventListener('click', (event) => event.stopPropagation());
+        box.addEventListener('change', () => {
+          setStatus('');
+          const currentId = conversationId(link);
+          if (box.checked) state.selected.set(currentId, { id: currentId, title: titleOf(link), link });
+          else state.selected.delete(currentId);
+          refresh();
+        });
+        link.classList.add('gbm-conversation');
+        link.prepend(box);
       }
-      link.dataset.gbmReady = '1';
-      const box = document.createElement('input');
-      box.type = 'checkbox';
-      box.className = 'gbm-checkbox';
-      box.title = t('选择此对话', 'Select this conversation');
-      box.checked = state.selected.has(id);
-      box.addEventListener('pointerdown', (event) => event.stopPropagation());
-      box.addEventListener('mousedown', (event) => event.stopPropagation());
-      box.addEventListener('click', (event) => event.stopPropagation());
-      box.addEventListener('change', () => {
-        setStatus('');
-        const currentId = conversationId(link);
-        if (box.checked) state.selected.set(currentId, { id: currentId, title: titleOf(link), link });
-        else state.selected.delete(currentId);
-        refresh();
-      });
-      link.classList.add('gbm-conversation');
-      link.prepend(box);
+      updateStarButton(link, id);
+      updateProjectTag(link, tagProject);
     });
+    syncStarredMetadata(links);
+    renderStarredSection(headings, projects, links);
     refresh();
     // 开关只控制标签渲染，项目归属查询不依赖显示偏好。
     scheduleProjectLookup(links);
@@ -235,6 +246,7 @@
   function findSectionHeadings(root) {
     const candidates = [...root.querySelectorAll(HEADING_SELECTOR)]
       .filter((node) => {
+        if (node.closest('.gbm-starred-section')) return false;
         if (node.children.length > 4) return false;
         const text = cleanHeadingText(node);
         if (!text || text.length > 40) return false;
@@ -386,7 +398,7 @@
         inProjectsSection = true;
       }
     }
-    return { byLink: assignments, folderLinks };
+    return { byLink: assignments, folderLinks, headings };
   }
 
   function projectForConversation(link, projects, projectByLink) {
@@ -441,8 +453,8 @@
       tag = document.createElement('span');
       tag.className = 'gbm-project-tag';
       tag.setAttribute('aria-hidden', 'true');
-      const box = link.querySelector('.gbm-checkbox');
-      if (box) box.after(tag);
+      const anchor = link.querySelector('.gbm-star-btn') || link.querySelector('.gbm-checkbox');
+      if (anchor) anchor.after(tag);
       else link.prepend(tag);
     }
     tag.title = t(`项目：${project.name}`, `Project: ${project.name}`);
@@ -454,6 +466,287 @@
     tag.style.backgroundColor = `hsl(${hue} 70% 56% / 0.14)`;
     tag.style.removeProperty('color');
     tag.style.removeProperty('border-color');
+  }
+
+  function normalizeConversationHref(link) {
+    try {
+      const url = new URL(link.href, ORIGIN);
+      return url.pathname || `/c/${encodeURIComponent(conversationId(link))}`;
+    } catch {
+      return `/c/${encodeURIComponent(conversationId(link))}`;
+    }
+  }
+
+  function normalizeStarredMap(raw) {
+    const map = new Map();
+    if (!raw || typeof raw !== 'object') return map;
+    for (const [key, entry] of Object.entries(raw)) {
+      if (!entry || typeof entry !== 'object') continue;
+      const id = typeof entry.id === 'string' && entry.id ? entry.id : key;
+      if (!id) continue;
+      const title = typeof entry.title === 'string' && entry.title.trim()
+        ? entry.title.trim()
+        : 'Untitled conversation';
+      const href = typeof entry.href === 'string' && entry.href.startsWith('/')
+        ? entry.href
+        : `/c/${encodeURIComponent(id)}`;
+      const starredAt = Number.isFinite(entry.starredAt) ? entry.starredAt : 0;
+      map.set(id, { id, title, href, starredAt });
+    }
+    return map;
+  }
+
+  function persistStarred() {
+    const storage = globalThis.chrome?.storage?.local;
+    if (!storage) return;
+    const payload = {};
+    for (const [id, entry] of state.starred) {
+      payload[id] = entry;
+    }
+    storage.set({ starredConversations: payload }).catch(() => {});
+  }
+
+  function syncStarredMetadata(links) {
+    if (!state.starred.size) return;
+    let dirty = false;
+    for (const link of links) {
+      const id = conversationId(link);
+      const entry = state.starred.get(id);
+      if (!entry || state.hiddenIds.has(id)) continue;
+      const nextTitle = titleOf(link);
+      const nextHref = normalizeConversationHref(link);
+      if (nextTitle && nextTitle !== 'Untitled conversation' && entry.title !== nextTitle) {
+        entry.title = nextTitle;
+        dirty = true;
+      }
+      if (nextHref && entry.href !== nextHref) {
+        entry.href = nextHref;
+        dirty = true;
+      }
+    }
+    if (dirty) persistStarred();
+  }
+
+  function pruneStarredIds(ids) {
+    let removed = false;
+    for (const id of ids) {
+      if (state.starred.delete(id)) removed = true;
+    }
+    if (removed) {
+      state.starredTouched = true;
+      persistStarred();
+    }
+  }
+
+  function toggleStar(id, link) {
+    if (!id) return;
+    state.starredTouched = true;
+    if (state.starred.has(id)) {
+      state.starred.delete(id);
+    } else {
+      const resolvedLink = link?.isConnected ? link : findConversationLink(id);
+      state.starred.set(id, {
+        id,
+        title: resolvedLink ? titleOf(resolvedLink) : 'Untitled conversation',
+        href: resolvedLink ? normalizeConversationHref(resolvedLink) : `/c/${encodeURIComponent(id)}`,
+        starredAt: Date.now()
+      });
+    }
+    persistStarred();
+    allConversationLinks().forEach((itemLink) => {
+      if (conversationId(itemLink) === id) updateStarButton(itemLink, id);
+    });
+    renderStarredSection();
+  }
+
+  function updateStarButton(link, id) {
+    let button = link.querySelector('.gbm-star-btn');
+    if (!enableStarred) {
+      button?.remove();
+      return;
+    }
+    const starred = state.starred.has(id);
+    if (!button) {
+      button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'gbm-star-btn';
+      button.innerHTML = STAR_ICON_SVG;
+      button.addEventListener('pointerdown', (event) => event.stopPropagation());
+      button.addEventListener('mousedown', (event) => event.stopPropagation());
+      button.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleStar(conversationId(link), link);
+      });
+      const box = link.querySelector('.gbm-checkbox');
+      if (box) box.after(button);
+      else link.prepend(button);
+    }
+    const label = starred ? t('取消标星', 'Remove star') : t('标星此对话', 'Star this conversation');
+    button.classList.toggle('gbm-star-btn--active', starred);
+    button.setAttribute('aria-pressed', starred ? 'true' : 'false');
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  }
+
+  function currentConversationId() {
+    const match = window.location.pathname.match(/\/c\/([^/?#]+)/);
+    return match ? decodeURIComponent(match[1]) : null;
+  }
+
+  function findStarredMountPoint(root, headings, projects, links) {
+    const anchors = [
+      ...headings.filter((item) => item.section === 'projects' || item.section === 'recent').map((item) => item.node),
+      ...projects.map((item) => item.link),
+      ...links.slice(0, 1)
+    ].filter((node) => node && root.contains(node) && !node.closest('.gbm-starred-section'));
+    if (!anchors.length) return null;
+    anchors.sort((a, b) => {
+      if (a === b) return 0;
+      const pos = a.compareDocumentPosition(b);
+      if (pos & (Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY)) return -1;
+      if (pos & (Node.DOCUMENT_POSITION_PRECEDING | Node.DOCUMENT_POSITION_CONTAINS)) return 1;
+      return 0;
+    });
+    let target = anchors[0];
+    if (target.matches(SELECTOR)) target = conversationRow(target);
+    for (let node = target.parentElement; node && node !== root; node = node.parentElement) {
+      if (node.matches('section, aside, [role="region"], [class*="sidebar-expando"], #history, [data-testid="history"], [data-testid*="chat-history"]')) {
+        target = node;
+        break;
+      }
+    }
+    if (target.parentElement && target.parentElement !== root &&
+        target.parentElement.children.length === 1 &&
+        !target.parentElement.querySelector(SELECTOR)) {
+      target = target.parentElement;
+    }
+    return target;
+  }
+
+  function renderStarredSection(headings, projects, links) {
+    if (!enableStarred) {
+      state.starredSection?.remove();
+      state.starredSection = null;
+      state.starredSignature = '';
+      return;
+    }
+    const root = state.sidebar;
+    if (!root?.isConnected) return;
+
+    const visibleItems = [...state.starred.values()]
+      .filter((entry) => !state.hiddenIds.has(entry.id))
+      .sort((a, b) => (b.starredAt - a.starredAt) || a.title.localeCompare(b.title));
+    const activeId = currentConversationId();
+    const signature = JSON.stringify([
+      language,
+      state.starredCollapsed,
+      activeId,
+      visibleItems.map((item) => {
+        const proj = state.projectById.get(item.id);
+        return [item.id, item.title, item.href, proj?.name || '', proj ? projectColor(proj.name) : -1];
+      })
+    ]);
+
+    const resolvedHeadings = headings || findSectionHeadings(root);
+    const resolvedProjects = projects || sidebarProjects();
+    const resolvedLinks = links || allConversationLinks();
+    const mountTarget = findStarredMountPoint(root, resolvedHeadings, resolvedProjects, resolvedLinks);
+
+    let section = state.starredSection;
+    if (!section) {
+      section = document.createElement('div');
+      section.className = 'gbm-starred-section';
+      section.dataset.gbmUi = 'starred';
+      state.starredSection = section;
+    }
+
+    if (mountTarget && mountTarget.parentNode) {
+      if (section.nextElementSibling !== mountTarget) {
+        mountTarget.before(section);
+      }
+    } else if (section.parentNode !== root) {
+      root.prepend(section);
+    }
+
+    if (state.starredSignature === signature && section.childElementCount > 0) return;
+    state.starredSignature = signature;
+
+    section.classList.toggle('gbm-starred-section--collapsed', state.starredCollapsed);
+    const header = document.createElement('button');
+    header.type = 'button';
+    header.className = 'gbm-starred-section__header';
+    header.setAttribute('aria-expanded', state.starredCollapsed ? 'false' : 'true');
+    header.innerHTML = `<span class="gbm-starred-section__icon">${STAR_ICON_SVG}</span><span class="gbm-starred-section__title"></span><span class="gbm-starred-section__count"></span>${CHEVRON_ICON_SVG}`;
+    header.querySelector('.gbm-starred-section__title').textContent = t('已标星', 'Starred');
+    header.querySelector('.gbm-starred-section__count').textContent = String(visibleItems.length);
+    header.addEventListener('click', () => {
+      state.starredCollapsed = !state.starredCollapsed;
+      renderStarredSection();
+    });
+
+    const list = document.createElement('div');
+    list.className = 'gbm-starred-section__list';
+    if (!visibleItems.length) {
+      const empty = document.createElement('div');
+      empty.className = 'gbm-starred-section__empty';
+      empty.textContent = t('点击对话旁的星标即可收藏到这里', 'Click the star beside any chat to pin it here');
+      list.appendChild(empty);
+    } else {
+      for (const entry of visibleItems) {
+        const row = document.createElement('div');
+        row.className = 'gbm-starred-item';
+        if (activeId && entry.id === activeId) row.classList.add('gbm-starred-item--active');
+
+        const unstar = document.createElement('button');
+        unstar.type = 'button';
+        unstar.className = 'gbm-starred-item__unstar';
+        unstar.innerHTML = STAR_ICON_SVG;
+        const unstarLabel = t('取消标星', 'Remove star');
+        unstar.title = unstarLabel;
+        unstar.setAttribute('aria-label', unstarLabel);
+        unstar.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          toggleStar(entry.id);
+        });
+
+        const anchor = document.createElement('a');
+        anchor.className = 'gbm-starred-item__link';
+        anchor.href = entry.href;
+        anchor.title = entry.title;
+        anchor.addEventListener('click', (event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+          const live = findConversationLink(entry.id);
+          if (live && live.isConnected) {
+            event.preventDefault();
+            live.click();
+          }
+        });
+
+        const project = state.projectById.get(entry.id);
+        if (project) {
+          const tag = document.createElement('span');
+          tag.className = 'gbm-project-tag';
+          tag.setAttribute('aria-hidden', 'true');
+          tag.textContent = project.name;
+          const hue = projectColor(project.name);
+          tag.style.setProperty('--gbm-tag-h', String(hue));
+          tag.style.backgroundColor = `hsl(${hue} 70% 56% / 0.14)`;
+          anchor.appendChild(tag);
+        }
+
+        const title = document.createElement('span');
+        title.className = 'gbm-starred-item__title';
+        title.textContent = entry.title;
+        anchor.appendChild(title);
+
+        row.append(unstar, anchor);
+        list.appendChild(row);
+      }
+    }
+
+    section.replaceChildren(header, list);
   }
 
   function scheduleProjectLookup(targetLinks) {
@@ -754,6 +1047,7 @@
     allConversationLinks().filter((link) => conversationId(link) === id).forEach((link) => {
       conversationRow(link).classList.add('gbm-hidden');
     });
+    renderStarredSection();
   }
 
   function selectedItems() {
@@ -925,10 +1219,12 @@
       setStatus(message);
       notify(message);
     } finally {
+      if (confirmed.size) pruneStarredIds(confirmed);
       state.busy = false;
       toolbar.querySelectorAll('[data-gbm-action]').forEach((button) => { button.disabled = false; });
       toolbar.querySelector('[data-gbm-select-all]').disabled = false;
       toolbar.querySelector('.gbm-close').disabled = false;
+      renderStarredSection();
       refresh();
     }
   }
@@ -960,6 +1256,7 @@
       state.knownAllIds?.delete(item.id);
     }
     setStatus(t(`正在后台删除：0/${items.length}`, `Deleting in the background: 0/${items.length}`));
+    renderStarredSection();
     refresh();
 
     let next = 0;
@@ -981,6 +1278,7 @@
       }
       allConversationLinks().filter((link) => conversationId(link) === item.id)
         .forEach((link) => conversationRow(link).classList.remove('gbm-hidden'));
+      renderStarredSection();
       refresh();
     };
     try {
@@ -1017,10 +1315,12 @@
       setStatus(message);
       notify(message);
     } finally {
+      if (confirmed.size) pruneStarredIds(confirmed);
       state.busy = false;
       toolbar.querySelectorAll('[data-gbm-action]').forEach((button) => { button.disabled = false; });
       toolbar.querySelector('[data-gbm-select-all]').disabled = false;
       toolbar.querySelector('.gbm-close').disabled = false;
+      renderStarredSection();
       refresh();
     }
   }
@@ -1122,7 +1422,7 @@
 
     const folderRows = [...root.querySelectorAll('[data-marquee-content="true"]')]
       .flatMap((title, index) => {
-        if (title.closest(SELECTOR) || outsideProjectSection(title)) return [];
+        if (title.closest('.gbm-starred-section') || title.closest(SELECTOR) || outsideProjectSection(title)) return [];
         let row = title.closest('[class~="group/folder-row"]');
         // 新版侧栏可能只在操作菜单上保留 folder-row 类名。
         for (let node = title.parentElement, depth = 0; !row && node && depth < 7; node = node.parentElement, depth += 1) {
@@ -1139,7 +1439,7 @@
       });
     const seen = new Set();
     const linked = [...root.querySelectorAll('a[href]')].flatMap((link) => {
-      if (outsideProjectSection(link)) return [];
+      if (link.closest('.gbm-starred-section') || outsideProjectSection(link)) return [];
       const url = new URL(link.href);
       if (url.origin !== ORIGIN || !/\/(?:g\/g-p-|project\/|projects\/)/.test(url.pathname) || url.pathname.includes('/c/')) return [];
       const name = (link.innerText || link.getAttribute('aria-label') || link.title || '').replace(/\s+/g, ' ').trim();
@@ -1153,7 +1453,7 @@
 
     // ChatGPT 有时用按钮而不是项目链接；从侧栏“项目”标题附近寻找文件夹行。
     const heading = [...root.querySelectorAll(HEADING_SELECTOR)]
-      .filter((node) => PROJECT_HEADING_RE.test(cleanHeadingText(node)) && node.offsetParent !== null)
+      .filter((node) => !node.closest('.gbm-starred-section') && PROJECT_HEADING_RE.test(cleanHeadingText(node)) && node.offsetParent !== null)
       .sort((a, b) => a.querySelectorAll('*').length - b.querySelectorAll('*').length)
       .find((node) => node.getBoundingClientRect().left < 420);
     if (!heading) return [];
@@ -1162,6 +1462,7 @@
       const nodes = [...section.querySelectorAll(selector)].filter((node) => {
         if (node === heading || node.contains(heading) || !(heading.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
         if (after(node, recentHeading)) return false;
+        if (node.closest('.gbm-starred-section')) return false;
         if (node.closest('#history, [data-testid="history"], [data-testid*="chat-history"]')) return false;
         if (node.closest('.gbm-toolbar, .gbm-project-picker') || node.closest(SELECTOR) || node.querySelector('a[href*="/c/"], .gbm-checkbox')) return false;
         if (node.closest('[data-sidebar-item="true"]')?.querySelector(SELECTOR)) return false;
@@ -1325,7 +1626,7 @@
 
   function hasMoved(snapshot) {
     if (!snapshot.row.isConnected || snapshot.row.parentElement !== snapshot.parent) return true;
-    const links = [...document.querySelectorAll(SELECTOR)].filter((link) => conversationId(link) === snapshot.id);
+    const links = [...document.querySelectorAll(SELECTOR)].filter((link) => isConversationLink(link) && conversationId(link) === snapshot.id);
     return links.some((link) => {
       if (link.href === snapshot.href) return false;
       const path = projectPath(link);
@@ -1436,7 +1737,11 @@
       if (node.matches('nav, aside')) break;
       if (node.querySelectorAll(SELECTOR).length > 1) break;
       const buttons = [...node.querySelectorAll('button')]
-        .filter((button) => isVisibleElement(button) && !button.classList.contains('gbm-checkbox') && !state.toolbar?.contains(button));
+        .filter((button) => isVisibleElement(button) &&
+          !button.classList.contains('gbm-checkbox') &&
+          !button.classList.contains('gbm-star-btn') &&
+          !button.closest('.gbm-starred-section') &&
+          !state.toolbar?.contains(button));
       const labeled = buttons.find((button) => {
         const label = `${button.getAttribute('aria-label') || ''} ${button.title || ''} ${button.dataset.testid || ''}`.toLowerCase();
         return /more|option|menu|更多|选项|菜单/.test(label);
@@ -1571,16 +1876,31 @@
     }, 32);
   }
 
+  function isOwnUiNode(node) {
+    return node?.nodeType === 1 &&
+      Boolean(node.matches('.gbm-starred-section, .gbm-star-btn, .gbm-project-tag, .gbm-checkbox') ||
+        node.closest('.gbm-starred-section'));
+  }
+
   function attachSidebarObserver() {
     const nextSidebar = findSidebar();
     if (!nextSidebar || nextSidebar === state.sidebar) return;
     state.sidebarObserver?.disconnect();
     state.sidebar = nextSidebar;
     state.sidebarObserver = new MutationObserver((records) => {
-      if (records.some((record) => record.type !== 'characterData' ||
-          record.target.parentElement?.closest('[data-marquee-content="true"], [class*="folder-row"], a[href*="/g/g-p-"]'))) {
-        scheduleDecorate();
-      }
+      const relevant = records.some((record) => {
+        if (record.target?.nodeType === 1 && record.target.closest('.gbm-starred-section')) return false;
+        if (record.type === 'childList') {
+          const touched = [...record.addedNodes, ...record.removedNodes];
+          if (touched.length && touched.every(isOwnUiNode)) return false;
+          return true;
+        }
+        if (record.type === 'characterData') {
+          return Boolean(record.target.parentElement?.closest('[data-marquee-content="true"], [class*="folder-row"], a[href*="/g/g-p-"]'));
+        }
+        return true;
+      });
+      if (relevant) scheduleDecorate();
     });
     state.sidebarObserver.observe(state.sidebar, { childList: true, subtree: true,
       characterData: true, attributes: true, attributeFilter: ['href'] });
@@ -1635,6 +1955,19 @@
     if (state.sidebar?.isConnected) scheduleDecorate();
   }
 
+  function applyStarredPreference(nextEnable) {
+    const normalized = Boolean(nextEnable);
+    if (normalized === enableStarred) return;
+    enableStarred = normalized;
+    if (!enableStarred) {
+      state.starredSection?.remove();
+      state.starredSection = null;
+      state.starredSignature = '';
+      document.querySelectorAll('.gbm-star-btn').forEach((btn) => btn.remove());
+    }
+    if (state.sidebar?.isConnected) scheduleDecorate();
+  }
+
   function init() {
     applyAppearance(uiStyle, uiAccent);
     syncColorScheme();
@@ -1644,11 +1977,13 @@
       attributeFilter: ['class', 'style', 'data-theme']
     });
     window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', syncColorScheme);
+    window.addEventListener('popstate', () => { if (enableStarred) renderStarredSection(); });
 
     ensureToolbar();
     const storage = globalThis.chrome?.storage;
     if (storage?.local) {
       let changed = false;
+      let starredLoadedFromEvent = false;
       const receiveSettings = (patch = {}) => {
         changed = true;
         if (patch.language !== undefined) applyLanguage(patch.language);
@@ -1658,6 +1993,9 @@
         if (patch.showFolderTags !== undefined) {
           applyTagPreference(patch.showFolderTags);
         }
+        if (patch.enableStarred !== undefined) {
+          applyStarredPreference(patch.enableStarred);
+        }
       };
       storage.onChanged.addListener((changes, area) => {
         if (area !== 'local') return;
@@ -1666,7 +2004,13 @@
         if (changes.uiStyle) patch.uiStyle = changes.uiStyle.newValue;
         if (changes.uiAccent) patch.uiAccent = changes.uiAccent.newValue;
         if (changes.showFolderTags) patch.showFolderTags = changes.showFolderTags.newValue;
+        if (changes.enableStarred) patch.enableStarred = changes.enableStarred.newValue;
         if (Object.keys(patch).length) receiveSettings(patch);
+        if (changes.starredConversations) {
+          starredLoadedFromEvent = true;
+          state.starred = normalizeStarredMap(changes.starredConversations.newValue);
+          if (enableStarred && state.sidebar?.isConnected) scheduleDecorate();
+        }
       });
       chrome.runtime?.onMessage?.addListener((message, sender, respond) => {
         if (sender.id !== chrome.runtime.id) return;
@@ -1675,14 +2019,22 @@
           respond({ ok: true, language });
         } else if (message?.type === 'gbm:set-settings') {
           receiveSettings(message);
-          respond({ ok: true, language, uiStyle, uiAccent, showFolderTags });
+          respond({ ok: true, language, uiStyle, uiAccent, showFolderTags, enableStarred });
         }
       });
-      storage.local.get(['language', 'uiStyle', 'uiAccent', 'showFolderTags']).then((stored) => {
+      storage.local.get([
+        'language', 'uiStyle', 'uiAccent', 'showFolderTags', 'enableStarred', 'starredConversations'
+      ]).then((stored) => {
+        if (!starredLoadedFromEvent && !state.starredTouched && stored.starredConversations) {
+          state.starred = normalizeStarredMap(stored.starredConversations);
+        }
         if (!changed) {
           applyAppearance(stored.uiStyle, stored.uiAccent);
           applyTagPreference(stored.showFolderTags);
+          applyStarredPreference(stored.enableStarred);
           applyLanguage(stored.language);
+        } else if (enableStarred && state.sidebar?.isConnected) {
+          scheduleDecorate();
         }
       }).catch(() => {});
     }

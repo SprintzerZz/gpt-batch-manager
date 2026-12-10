@@ -282,6 +282,7 @@
 
   .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .stack { display: flex; flex-direction: column; gap: 8px; }
 
   .option-card {
     position: relative;
@@ -492,15 +493,25 @@
     </fieldset>
 
     <fieldset id="display-group" disabled>
-      <legend id="display-title">标签显示</legend>
-      <label class="option-card">
-        <input type="checkbox" name="showFolderTags" id="show-folder-tags">
-        <span class="option-label">
-          <span class="option-title" id="folder-tags-label">文件夹内显示标签</span>
-          <span class="option-sub" id="folder-tags-sub">项目目录展开后的子对话也显示标签</span>
-        </span>
-        <span class="check-dot" aria-hidden="true"></span>
-      </label>
+      <legend id="display-title">功能选项</legend>
+      <div class="stack">
+        <label class="option-card">
+          <input type="checkbox" name="showFolderTags" id="show-folder-tags">
+          <span class="option-label">
+            <span class="option-title" id="folder-tags-label">文件夹内显示标签</span>
+            <span class="option-sub" id="folder-tags-sub">项目目录展开后的子对话也显示标签</span>
+          </span>
+          <span class="check-dot" aria-hidden="true"></span>
+        </label>
+        <label class="option-card">
+          <input type="checkbox" name="enableStarred" id="enable-starred">
+          <span class="option-label">
+            <span class="option-title" id="starred-label">开启标星功能</span>
+            <span class="option-sub" id="starred-sub">对话行添加星标并在侧栏顶部展示已标星</span>
+          </span>
+          <span class="check-dot" aria-hidden="true"></span>
+        </label>
+      </div>
     </fieldset>
 
     <fieldset id="language" disabled>
