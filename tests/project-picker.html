@@ -102,6 +102,9 @@
 <link rel="stylesheet" href="../styles.css">
 <script src="../content.js"></script>
 <script>
+  let unhandledError = null;
+  window.addEventListener('unhandledrejection', (event) => { unhandledError = String(event.reason); });
+  window.addEventListener('error', (event) => { unhandledError = String(event.error || event.message); });
   setTimeout(() => {
     if (new URLSearchParams(location.search).has('mixed') || new URLSearchParams(location.search).has('native-popup-batch')) {
       document.querySelectorAll('.gbm-checkbox').forEach((box) => box.click());
@@ -133,8 +136,9 @@
             : !document.getElementById('chat-row');
           const status = mixed ? '移动成功 1/2' : batch ? '移动成功 2/2'
             : noSignal ? '移动已提交 1/1' : '移动成功 1/1';
-          result.textContent = moved && document.querySelector('.gbm-status')?.textContent.includes(status)
-            ? 'GBM_TEST_PASS_MOVE' : 'FAIL: move not confirmed';
+          const buttonsUnlocked = !document.querySelector('[data-gbm-action="move"]')?.disabled;
+          result.textContent = moved && buttonsUnlocked && !unhandledError && document.querySelector('.gbm-status')?.textContent.includes(status)
+            ? 'GBM_TEST_PASS_MOVE' : `FAIL: move not confirmed (unlocked=${buttonsUnlocked}, err=${unhandledError})`;
         }, new URLSearchParams(location.search).has('native-same-row') || new URLSearchParams(location.search).has('native-no-signal') ? 7500
           : new URLSearchParams(location.search).has('mixed') ? 6500
           : new URLSearchParams(location.search).has('native-popup-batch') ? 4500

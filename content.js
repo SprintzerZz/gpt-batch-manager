@@ -1263,7 +1263,6 @@
       setStatus(message);
       notify(message);
     } finally {
-      if (confirmed.size) pruneStarredIds(confirmed);
       state.busy = false;
       toolbar.querySelectorAll('[data-gbm-action]').forEach((button) => { button.disabled = false; });
       toolbar.querySelector('[data-gbm-select-all]').disabled = false;
