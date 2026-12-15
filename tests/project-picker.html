@@ -10,73 +10,15 @@
 <script>
   const params = new URLSearchParams(location.search);
   const empty = params.has('empty');
-  if (params.has('native') || params.has('native-fixed') || params.has('native-plain') || params.has('native-pointer') || params.has('native-hover') || params.has('native-popup') || params.has('native-popup-batch') || params.has('native-auto') || params.has('native-same-row') || params.has('native-no-signal') || params.has('mixed')) {
-    const rows = [document.getElementById('chat-row')];
-    if (params.has('mixed') || params.has('native-popup-batch')) {
-      const second = rows[0].cloneNode(true);
-      second.id = 'chat-row-2';
-      second.querySelector('a').href = '/c/test-chat-two';
-      second.querySelector('a').textContent = 'Test chat two';
-      rows[0].after(second);
-      rows.push(second);
+  const requests = [];
+  window.fetch = async (url, options = {}) => {
+    if (url.endsWith('/api/auth/session')) return Response.json({accessToken:'test'});
+    if (options.method === 'PATCH') {
+      requests.push([new URL(url).pathname, JSON.parse(options.body).gizmo_id]);
+      return Response.json({success:true});
     }
-    rows.forEach((chatRow, index) => {
-      chatRow.removeAttribute('draggable');
-      const menuButton = document.createElement('button');
-      menuButton.type = 'button';
-      menuButton.setAttribute('aria-label', '更多选项');
-      menuButton.textContent = '•••';
-      menuButton.addEventListener(params.has('native-pointer') || params.has('native-auto') ? 'pointerdown' : 'click', () => {
-        if (params.has('native-auto')) {
-          setTimeout(() => chatRow.remove(), 800);
-          return;
-        }
-        document.querySelectorAll('[role="menu"]').forEach((menu) => menu.remove());
-        const menu = document.createElement('div');
-        menu.setAttribute('role', 'menu');
-        if (params.has('native-fixed') || params.has('native-plain')) {
-          menu.style.position = 'fixed';
-          menu.style.top = '20px';
-          menu.style.left = '20px';
-        }
-        const move = document.createElement(params.has('native-plain') ? 'div' : 'button');
-        if (!params.has('native-plain')) {
-          move.type = 'button';
-          move.setAttribute('role', 'menuitem');
-        }
-        move.textContent = params.has('mixed') && index === 0 ? '归档' : '移至项目';
-        move.addEventListener(params.has('native-hover') ? 'pointermove' : 'click', () => {
-          if (params.has('native-popup') || params.has('native-popup-batch')) {
-            const popup = document.createElement('div');
-            popup.className = 'chatgpt-project-popup';
-            popup.style.cssText = 'position:fixed;top:40px;left:450px;background:white';
-            const destination = document.createElement('div');
-            destination.textContent = 'Test project';
-            destination.addEventListener('click', () => { chatRow.remove(); popup.remove(); });
-            popup.appendChild(destination);
-            document.body.appendChild(popup);
-            return;
-          }
-          menu.replaceChildren();
-          const destination = document.createElement(params.has('native-plain') ? 'div' : 'button');
-          if (!params.has('native-plain')) {
-            destination.type = 'button';
-            destination.setAttribute('role', 'menuitem');
-          }
-          destination.textContent = 'Test project';
-          destination.addEventListener('click', () => {
-            if (params.has('native-same-row')) chatRow.querySelector('a').href = '/g/g-p-test-project/c/test-chat';
-            else if (params.has('native-no-signal')) menu.remove();
-            else chatRow.remove();
-          });
-          menu.appendChild(destination);
-        });
-        menu.appendChild(move);
-        document.body.appendChild(menu);
-      });
-      chatRow.appendChild(menuButton);
-    });
-  }
+    return Response.json({items:[]});
+  };
   const projectRow = document.getElementById('project-row');
   if (empty) projectRow.remove();
   else {
@@ -92,11 +34,6 @@
     if (new URLSearchParams(location.search).has('button')) {
       projectRow.innerHTML = '<button type="button"><svg width="16" height="16"><path d="M1 1h14v14H1z"></path></svg> Test project</button>';
     }
-    projectRow.addEventListener('dragover', (event) => event.preventDefault());
-    projectRow.addEventListener('drop', (event) => {
-      event.preventDefault();
-      document.getElementById('chat-row')?.remove();
-    });
   }
 </script>
 <link rel="stylesheet" href="../styles.css">
@@ -106,9 +43,7 @@
   window.addEventListener('unhandledrejection', (event) => { unhandledError = String(event.reason); });
   window.addEventListener('error', (event) => { unhandledError = String(event.error || event.message); });
   setTimeout(() => {
-    if (new URLSearchParams(location.search).has('mixed') || new URLSearchParams(location.search).has('native-popup-batch')) {
-      document.querySelectorAll('.gbm-checkbox').forEach((box) => box.click());
-    } else document.querySelector('.gbm-checkbox')?.click();
+    document.querySelector('.gbm-checkbox')?.click();
     document.querySelector('[data-gbm-action="move"]')?.click();
     if (new URLSearchParams(location.search).has('preview')) return;
     setTimeout(() => {
@@ -124,25 +59,17 @@
       } else {
         dialog.querySelector('.gbm-project-picker__list button')?.click();
         setTimeout(() => {
-          const mixed = new URLSearchParams(location.search).has('mixed');
-          const batch = new URLSearchParams(location.search).has('native-popup-batch');
-          const sameRow = new URLSearchParams(location.search).has('native-same-row');
-          const noSignal = new URLSearchParams(location.search).has('native-no-signal');
-          const moved = mixed ? document.getElementById('chat-row') && !document.getElementById('chat-row-2')
-            : batch ? !document.getElementById('chat-row') && !document.getElementById('chat-row-2')
-            : sameRow ? document.querySelector('#chat-row a')?.getAttribute('href') === '/g/g-p-test-project/c/test-chat' &&
-              !document.querySelector('#chat-row .gbm-checkbox')?.checked
-            : noSignal ? document.getElementById('chat-row') && !document.querySelector('#chat-row .gbm-checkbox')?.checked
-            : !document.getElementById('chat-row');
-          const status = mixed ? '移动成功 1/2' : batch ? '移动成功 2/2'
-            : noSignal ? '移动已提交 1/1' : '移动成功 1/1';
-          const buttonsUnlocked = !document.querySelector('[data-gbm-action="move"]')?.disabled;
-          result.textContent = moved && buttonsUnlocked && !unhandledError && document.querySelector('.gbm-status')?.textContent.includes(status)
-            ? 'GBM_TEST_PASS_MOVE' : `FAIL: move not confirmed (unlocked=${buttonsUnlocked}, err=${unhandledError})`;
-        }, new URLSearchParams(location.search).has('native-same-row') || new URLSearchParams(location.search).has('native-no-signal') ? 7500
-          : new URLSearchParams(location.search).has('mixed') ? 6500
-          : new URLSearchParams(location.search).has('native-popup-batch') ? 4500
-          : new URLSearchParams(location.search).has('native-auto') ? 3200 : 2000);
+          const status = document.querySelector('.gbm-status').textContent;
+          const unresolved = ['folder','menu','button'].some(key => params.has(key));
+          const checked = document.querySelector('#chat-row .gbm-checkbox').checked;
+          const valid = unresolved
+            ? checked && !requests.length && status.includes('无法唯一确定目标项目')
+            : !checked && status.includes('移动成功 1/1') &&
+              JSON.stringify(requests) === '[["/backend-api/conversation/test-chat","g-p-test-project"]]';
+          const unlocked = !document.querySelector('[data-gbm-action="move"]').disabled;
+          result.textContent = valid && unlocked && !unhandledError
+            ? 'GBM_TEST_PASS_MOVE' : `FAIL: ${status} ${unhandledError} ${JSON.stringify(requests)}`;
+        }, 300);
       }
     }, 100);
   }, 200);

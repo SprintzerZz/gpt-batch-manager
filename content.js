@@ -42,6 +42,7 @@
     selectController: null,
     knownAllIds: null,
     projectById: new Map(),
+    movedIds: new Set(),
     projectColors: new Map(),
     projectRows: new WeakMap(),
     projectSlots: new Map(),
@@ -177,8 +178,14 @@
       const project = projectForConversation(link, allProjects, projectByLink);
       if (!project) return;
       const descriptor = { name: project.name, key: projectPath(project.link) || project.key };
+      const id = conversationId(link);
+      // 侧栏旧行和移动前发出的标签查询可能晚于 PATCH 返回。
+      if (state.movedIds.has(id)) {
+        if (state.projectById.get(id)?.key !== descriptor.key) return;
+        state.movedIds.delete(id);
+      }
       directProjects.set(link, descriptor);
-      state.projectById.set(conversationId(link), descriptor);
+      state.projectById.set(id, descriptor);
     });
     links.forEach((link) => {
       const id = conversationId(link);
@@ -925,7 +932,7 @@
           for (const item of page.items) {
             const convId = typeof item?.id === 'string' ? item.id
               : typeof item?.conversation_id === 'string' ? item.conversation_id : null;
-            if (!convId || state.hiddenIds.has(convId)) continue;
+            if (!convId || state.hiddenIds.has(convId) || state.movedIds.has(convId)) continue;
             const rawGizmo = item.gizmo_id || item.conversation_template_id || item.project_id;
             const gizmoId = typeof rawGizmo === 'string'
               ? (descriptorByGizmoId.has(rawGizmo) ? rawGizmo : canonicalGizmoId(rawGizmo))
@@ -999,12 +1006,21 @@
       const entry = { ...item, gizmoId };
       merged.push(entry);
       if (path) byPath.set(path, entry);
-      byName.set(normalize(entry.name), entry);
+      const name = normalize(entry.name);
+      byName.set(name, byName.has(name) ? null : entry);
+    }
+    const nameCounts = new Map();
+    for (const item of apiProjects) {
+      const name = normalize(item.name);
+      nameCounts.set(name, (nameCounts.get(name) || 0) + 1);
     }
     for (const item of apiProjects) {
       const path = item.key?.startsWith('/g/g-p-') ? item.key : null;
       const norm = normalize(item.name);
-      const existing = (path && byPath.get(path)) || byName.get(norm);
+      const candidate = byName.get(norm);
+      const existing = (path && byPath.get(path)) ||
+        (candidate && !candidate.gizmoId && nameCounts.get(norm) === 1
+          ? candidate : null);
       if (existing) {
         if (!existing.gizmoId && item.gizmoId) existing.gizmoId = item.gizmoId;
         if (!existing.key?.startsWith('/g/g-p-') && path) existing.key = path;
@@ -1012,7 +1028,6 @@
         const entry = { ...item };
         merged.push(entry);
         if (path) byPath.set(path, entry);
-        byName.set(norm, entry);
       }
     }
     return merged;
@@ -1023,7 +1038,7 @@
     for (const item of items) {
       const id = typeof item?.id === 'string' ? item.id
         : typeof item?.conversation_id === 'string' ? item.conversation_id : null;
-      if (!id || state.hiddenIds.has(id)) continue;
+      if (!id || state.hiddenIds.has(id) || state.movedIds.has(id)) continue;
       state.projectById.set(id, descriptor);
       missing.delete(id);
     }
@@ -1087,6 +1102,7 @@
   function hideConversation(id) {
     state.hiddenIds.add(id);
     state.projectById.delete(id);
+    state.movedIds.delete(id);
     state.knownAllIds?.delete(id);
     allConversationLinks().filter((link) => conversationId(link) === id).forEach((link) => {
       conversationRow(link).classList.add('gbm-hidden');
@@ -1227,23 +1243,30 @@
         return;
       }
       const project = choice?.project;
+      if (project && !project.gizmoId) {
+        // 用户可能在项目列表请求完成前就选中了只有名称的文件夹。
+        const matches = (await fetchApiProjects()).filter((entry) => entry.name === project.name);
+        if (matches.length !== 1 || sidebarProjects().filter((entry) => entry.name === project.name).length > 1) {
+          setStatus(t('无法唯一确定目标项目，请刷新后重试。所选对话保持不变。', 'Cannot identify the destination project. Refresh and retry. Selection retained.'));
+          return;
+        }
+        project.gizmoId = matches[0].gizmoId;
+      }
+      const payload = project ? { gizmo_id: project.gizmoId } : { is_archived: true };
       setStatus(t(`${actionLabel(action)}中：0/${items.length}`, `${actionLabel(action)} in progress: 0/${items.length}`));
       let next = 0;
       let stopped = false;
-      let submitted = 0;
       const worker = async () => {
         while (next < items.length && !stopped) {
           const item = items[next++];
-          const result = action === 'archive'
-              ? await updateConversation(item.id, { is_archived: true })
-              : await moveConversation(item, project);
+          const result = await updateConversation(item.id, payload);
           if (result.ok) {
             completed += 1;
-            if (result.submitted) submitted += 1;
             clearItemSelection(item.id);
             if (action === 'archive') hideConversation(item.id);
-            if (action === 'move' && !result.submitted) {
-              state.projectById.set(item.id, { name: project.name, key: projectPath(project.link) || project.key });
+            if (action === 'move') {
+              state.movedIds.add(item.id);
+              state.projectById.set(item.id, { name: project.name, key: `/g/${project.gizmoId}` });
               scheduleDecorate();
             }
           } else {
@@ -1258,7 +1281,6 @@
       const failure = failures.at(-1)?.reason || '';
       const message = failure
         ? t(`${actionLabel(action)}成功 ${completed}/${items.length}；失败：${failure}`, `${actionLabel(action)}: ${completed}/${items.length} succeeded. Failure: ${failure}`)
-        : submitted ? t(`移动已提交 ${completed}/${items.length}；${submitted} 项未收到页面确认，请到目标项目核对`, `Move submitted for ${completed}/${items.length}. Check the destination project for ${submitted} unconfirmed items.`)
         : t(`${actionLabel(action)}成功 ${completed}/${items.length}`, `${actionLabel(action)}: ${completed}/${items.length} succeeded`);
       setStatus(message);
       notify(message);
@@ -1333,6 +1355,7 @@
             completed += 1;
             confirmed.add(item.id);
             state.projectById.delete(item.id);
+            state.movedIds.delete(item.id);
           } else {
             failures.push(result.reason || t('无法完成操作', 'Could not complete the operation'));
             restore(pending.get(item.id));
@@ -1366,85 +1389,6 @@
       renderStarredSection();
       refresh();
     }
-  }
-
-  async function moveConversation(item, project) {
-    const link = findConversationLink(item.id) || item.link;
-    if (!link || !link.isConnected) return { ok: false, reason: t('对话未显示在侧栏', 'The conversation is not visible in the sidebar') };
-    const row = conversationRow(link);
-    const snapshot = { id: item.id, row, parent: row.parentElement, href: link.href,
-      projectPath: projectPath(project.link) || (project.key?.startsWith('/g/g-p-') ? project.key : null) };
-    const gizmoId = project.gizmoId || (snapshot.projectPath?.startsWith('/g/g-p-') ? snapshot.projectPath.slice(3) : null);
-
-    // 唤醒悬停时才显示的更多菜单按钮。
-    for (const target of [row, link]) {
-      for (const type of ['pointerenter', 'mouseenter', 'mouseover']) {
-        target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
-      }
-    }
-    const menuButton = findMenuButton(link);
-    let menuFailure = null;
-    if (menuButton) {
-      const menusBefore = new Set([...document.querySelectorAll('[role="menu"]')].filter(isVisibleElement));
-      const bodyChildrenBefore = new Set(document.body.children);
-      menuButton.dispatchEvent(new PointerEvent('pointerdown', {
-        bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: 1, isPrimary: true
-      }));
-      let option = await waitForMenuOption('move', 3,
-        menuButton.getAttribute('aria-expanded') === 'true' ? null : menusBefore);
-      const openedByPointer = [...document.querySelectorAll('[role="menu"]')]
-        .some((menu) => isVisibleElement(menu) && !menusBefore.has(menu)) ||
-        [...document.body.children].some((child) => !bodyChildrenBefore.has(child) && isVisibleElement(child));
-      if (!option && menuButton.getAttribute('aria-expanded') !== 'true' && !openedByPointer) {
-        menuButton.click();
-        option = await waitForMenuOption('move', 12, menusBefore);
-      }
-      if (!option) {
-        if (await waitForMove(snapshot, 8)) return { ok: true };
-        menuFailure = t(`“${item.title}”的菜单中没有“移至项目”；此对话可能不支持移动`, `The menu for “${item.title}” has no Move to project option`);
-      } else {
-        option.dispatchEvent(new PointerEvent('pointermove', {
-          bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, isPrimary: true
-        }));
-        let matches = await waitForProjectChoices(project.name, 3);
-        if (!matches.length) {
-          option.click();
-          matches = await waitForProjectChoices(project.name);
-        }
-        if (matches.length !== 1) {
-          if (await waitForMove(snapshot, 8)) return { ok: true };
-          menuFailure = matches.length
-            ? t(`找到多个同名项目“${project.name}”，无法安全选择`, `Multiple projects are named “${project.name}”`)
-            : t(`移动菜单中未找到项目“${project.name}”`, `Could not find “${project.name}” in the move menu`);
-        } else {
-          matches[0].click();
-          if (await waitForMove(snapshot, 10)) return { ok: true };
-          // ChatGPT 有时只更新服务端状态，侧栏当前行不变；已点击目标项时不误报失败。
-          return { ok: true, submitted: true };
-        }
-      }
-    }
-    const source = link.closest('[draggable="true"]');
-    const target = sidebarProjects().find((entry) => entry.key === project.key || entry.name === project.name)?.link ||
-      (project.link?.isConnected ? project.link : null);
-    if (source && target) {
-      try {
-        dragToProject(source, target);
-        if (await waitForMove(snapshot)) return { ok: true };
-      } catch (error) {
-        console.warn('[GPT Batch Manager] drag failed', error);
-      }
-    }
-    // 网页改版导致菜单或拖放不可用时，如果已从接口拿到项目 ID，尝试直接调用后端接口移入项目。
-    if (!menuButton && gizmoId) {
-      const apiResult = await updateConversation(item.id, { gizmo_id: gizmoId });
-      if (apiResult.ok) return { ok: true };
-      return { ok: false, stop: apiResult.stop, reason: apiResult.reason || menuFailure || t('移动失败', 'Move failed') };
-    }
-    if (menuFailure) return { ok: false, reason: menuFailure };
-    return { ok: false, reason: source && target
-      ? t('未找到对话的更多菜单，拖放也未生效', 'Could not find the conversation menu, and dragging did not work')
-      : t('未找到对话的更多菜单或可拖放的项目行', 'Could not find the conversation menu or a drop target') };
   }
 
   function sidebarProjects() {
@@ -1667,24 +1611,6 @@
     return id ? `/g/${id}` : null;
   }
 
-  function hasMoved(snapshot) {
-    if (!snapshot.row.isConnected || snapshot.row.parentElement !== snapshot.parent) return true;
-    const links = [...document.querySelectorAll(SELECTOR)].filter((link) => isConversationLink(link) && conversationId(link) === snapshot.id);
-    return links.some((link) => {
-      if (link.href === snapshot.href) return false;
-      const path = projectPath(link);
-      return Boolean(path && (!snapshot.projectPath || path === snapshot.projectPath));
-    });
-  }
-
-  async function waitForMove(snapshot, attempts = 20) {
-    for (let attempt = 0; attempt < attempts; attempt += 1) {
-      if (hasMoved(snapshot)) return true;
-      await wait(300);
-    }
-    return hasMoved(snapshot);
-  }
-
   function clearItemSelection(id) {
     state.selected.delete(id);
     state.knownAllIds?.delete(id);
@@ -1697,18 +1623,6 @@
       if (row) row.classList.remove('gbm-selected-row');
     });
     refresh();
-  }
-
-  function dragToProject(source, link) {
-    const target = link.closest('[data-sidebar-item="true"]') || link;
-    const transfer = new DataTransfer();
-    transfer.effectAllowed = 'move';
-    for (const [node, type] of [
-      [source, 'dragstart'], [target, 'dragenter'], [target, 'dragover'],
-      [target, 'drop'], [source, 'dragend']
-    ]) {
-      node.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer }));
-    }
   }
 
   async function deleteConversation(id) {
@@ -1729,12 +1643,32 @@
         accessToken = await getAccessToken();
         if (accessToken) response = await send(accessToken);
       }
-      if (response.ok) return { ok: true };
-      const stop = [401, 403, 404, 429].includes(response.status);
+      // 单条暂时失败不应跳过队尾。仅对明确的临时 HTTP 错误重试一次。
+      if ([429, 502, 503, 504].includes(response.status)) {
+        const seconds = Number(response.headers.get('Retry-After') ?? 1);
+        if (seconds >= 0 && seconds <= 5) {
+          await wait(Math.max(300, seconds * 1000));
+          response = await send(accessToken);
+        }
+      }
+      if (response.ok) {
+        if (response.status === 204) return { ok: true };
+        const data = await response.json().catch(() => null);
+        const matches = payload
+          ? Object.entries(payload).every(([key, value]) => data?.[key] === value)
+          : data?.is_visible === false || data?.deleted === true;
+        const conflict = payload
+          ? Object.keys(payload).some((key) => data?.[key] !== undefined && data[key] !== payload[key])
+          : data?.is_visible === true || data?.deleted === false;
+        if (response.status !== 202 && !data?.error && data?.success !== false && !conflict &&
+            (data?.success === true || matches)) return { ok: true };
+        return { ok: false, reason: t('未收到操作成功确认，请刷新核对', 'Unconfirmed response. Refresh to verify.') };
+      }
+      const stop = [401, 403, 429].includes(response.status);
       return { ok: false, stop, reason: `HTTP ${response.status}${response.status === 401 ? t('，登录会话无效', ': invalid ChatGPT session') : ''}` };
     } catch (error) {
       console.warn('[GPT Batch Manager] request failed', error);
-      return { ok: false, stop: true, reason: t('网络请求失败，请检查扩展控制台', 'Network request failed. Check the extension console.') };
+      return { ok: false, reason: t('网络请求失败，请检查扩展控制台', 'Network request failed. Check the extension console.') };
     }
 
     function send(token) {
@@ -1772,91 +1706,6 @@
 
   function findConversationLink(id) {
     return getConversationLinks().find((link) => conversationId(link) === id) || null;
-  }
-
-  function findMenuButton(link) {
-    let node = link;
-    for (let level = 0; node && level < 8; level += 1, node = node.parentElement) {
-      if (node.matches('nav, aside')) break;
-      if (node.querySelectorAll(SELECTOR).length > 1) break;
-      const buttons = [...node.querySelectorAll('button')]
-        .filter((button) => isVisibleElement(button) &&
-          !button.classList.contains('gbm-checkbox') &&
-          !button.classList.contains('gbm-star-btn') &&
-          !button.closest('.gbm-starred-section') &&
-          !state.toolbar?.contains(button));
-      const labeled = buttons.find((button) => {
-        const label = `${button.getAttribute('aria-label') || ''} ${button.title || ''} ${button.dataset.testid || ''}`.toLowerCase();
-        return /more|option|menu|更多|选项|菜单/.test(label);
-      });
-      if (labeled) return labeled;
-      const menuButton = buttons.find((button) => button.getAttribute('aria-haspopup') === 'menu');
-      if (menuButton) return menuButton;
-      if (buttons.length === 1 && node.querySelectorAll(SELECTOR).length === 1) return buttons[0];
-    }
-    return null;
-  }
-
-  function isVisibleElement(node) {
-    if (!node.isConnected || !node.getClientRects().length) return false;
-    const style = getComputedStyle(node);
-    return style.display !== 'none' && style.visibility !== 'hidden';
-  }
-
-  function findMenuOption(action, excludeMenus = null) {
-    const labels = {
-      delete: ['删除', 'delete'],
-      archive: ['归档', 'archive'],
-      move: ['移至项目', '移动到项目', '移入项目', '添加到项目', '移动', 'move to project', 'add to project', 'move']
-    }[action] || [];
-    const allMenus = [...document.querySelectorAll('[role="menu"]')].filter(isVisibleElement);
-    const menus = allMenus.filter((menu) => !excludeMenus?.has(menu));
-    const roots = menus.length ? menus : allMenus.length ? [] : [document];
-    const candidates = roots.flatMap((root) => [
-      ...root.querySelectorAll('[role="menuitem"], button, span, div')
-    ]).sort((a, b) => a.contains(b) ? 1 : b.contains(a) ? -1 : 0);
-    return candidates.find((node) => {
-      if (!isVisibleElement(node) || state.toolbar?.contains(node)) return false;
-      const text = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
-      return labels.some((label) => text === label || text.startsWith(label));
-    });
-  }
-
-  async function waitForMenuOption(action, attempts = 12, excludeMenus = null) {
-    for (let attempt = 0; attempt < attempts; attempt += 1) {
-      const option = findMenuOption(action, excludeMenus);
-      if (option) return option;
-      await wait(150);
-    }
-    return null;
-  }
-
-  function projectChoiceName(node) {
-    const name = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
-    if (!name || /^(移动到项目|移至项目|移入项目|添加到项目|move to project|add to project|新建项目|新项目|create project|new project|取消|cancel|搜索|search)$/i.test(name)) return null;
-    return name;
-  }
-
-  function projectChoices() {
-    const roots = [...document.querySelectorAll('[role="menu"], [role="listbox"], [role="dialog"], [data-radix-popper-content-wrapper], [data-floating-ui-portal]')]
-      .filter((root) => isVisibleElement(root) && !state.toolbar?.contains(root));
-    // ChatGPT 的项目弹窗也可能是挂在 body 下、没有 ARIA role 的 portal。
-    if (state.sidebar) roots.push(...[...document.body.children].filter((root) =>
-      root !== state.sidebar && !root.contains(state.sidebar) &&
-      !root.matches('.gbm-toolbar, .gbm-project-picker, .gbm-toast') && isVisibleElement(root)));
-    return [...new Set(roots.flatMap((root) => [...root.querySelectorAll('[role="menuitem"], [role="option"], [cmdk-item], button, span, div')]))]
-      .filter((node) => isVisibleElement(node) && projectChoiceName(node));
-  }
-
-  async function waitForProjectChoices(name, attempts = 20) {
-    for (let attempt = 0; attempt < attempts; attempt += 1) {
-      const matches = projectChoices().filter((choice) => projectChoiceName(choice) === name);
-      if (matches.length) {
-        return matches.filter((choice) => !matches.some((other) => other !== choice && choice.contains(other)));
-      }
-      await wait(150);
-    }
-    return [];
   }
 
   function actionLabel(action) {

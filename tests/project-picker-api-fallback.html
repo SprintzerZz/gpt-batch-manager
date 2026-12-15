@@ -87,9 +87,9 @@
       netBtn.click();
       setTimeout(() => {
         const status = document.querySelector('.gbm-status')?.textContent || '';
-        const ok = mode === 'api'
-          ? folderClean && patchCalls.length === 1 && patchCalls[0].gizmo_id === 'g-p-net' && status.includes('移动成功 1/1')
-          : folderClean && !document.getElementById('recent-chat') && status.includes('移动成功 1/1');
+        const ok = folderClean && patchCalls.length === 1 && patchCalls[0].gizmo_id === 'g-p-net' &&
+          status.includes('移动成功 1/1') && document.getElementById('recent-chat') &&
+          !document.querySelector('[role="menu"]') && !document.querySelector('#recent-chat .gbm-checkbox').checked;
         document.getElementById('result').textContent = ok
           ? 'GBM_TEST_PASS_API_FALLBACK'
           : `FAIL: mode=${mode} status=${status} patches=${JSON.stringify(patchCalls)} folderClean=${folderClean}`;

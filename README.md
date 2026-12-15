@@ -22,6 +22,11 @@
 
 GPT Batch Manager 是一款轻量的 Chrome / Edge 扩展。在 ChatGPT 侧栏勾选多条对话，即可批量归档、删除、移动到项目或导出列表。
 
+### v0.2.38 更新内容
+
+- 批量移动只需选择一次项目，执行时不再逐条打开对话菜单。
+- 单条对话返回 404 时继续处理后续对话。归档、移动和删除遇到短暂的服务错误会重试一次，未确认成功的对话保留勾选。
+
 ### v0.2.37 更新内容
 
 - **修复批量移动与归档结束时的 `ReferenceError: confirmed is not defined` 报错**：移除 `runAction()` 清理块中误加的 `confirmed` 引用，确保批量归档和移动完成后工具栏按钮正常恢复可用，并在移动测试中补充未捕获异常与按钮解锁校验。
@@ -97,7 +102,7 @@ Chrome 用户可直接从 [Chrome 网上应用店](https://chromewebstore.google
 
 ### 注意
 
-删除、归档、列出全部对话和折叠项目的标签识别使用 ChatGPT 网页的非公开接口，可能随网站更新而失效；移动依赖网页菜单或拖放结构。折叠项目标签查询若返回 401/403，本页会停止重试；无法直接识别项目归属的“最近”对话可能不显示标签。标签识别使用项目名称和对话 ID，不请求对话正文。扩展只向当前 ChatGPT 网站发送请求，登录令牌仅保存在当前页面的内存中。删除是不可撤销的操作，建议先用少量不需要的对话测试。
+删除、归档、移动、列出全部对话和折叠项目的标签识别使用 ChatGPT 网页的非公开接口，可能随网站更新而失效；移动需要能唯一识别目标项目 ID。折叠项目标签查询若返回 401/403，本页会停止重试；无法直接识别项目归属的“最近”对话可能不显示标签。标签识别使用项目名称和对话 ID，不请求对话正文。扩展只向当前 ChatGPT 网站发送请求，登录令牌仅保存在当前页面的内存中。删除是不可撤销的操作，建议先用少量不需要的对话测试。
 
 扩展使用当前 ChatGPT 登录状态，无需另行注册。对话数据不会发送到开发者服务器。[隐私政策](PRIVACY.md)
 
@@ -106,6 +111,11 @@ Chrome 用户可直接从 [Chrome 网上应用店](https://chromewebstore.google
 Attach `gpt-batch-manager-v<version>.zip` to a published GitHub release. The version must match the tag and the ZIP's `manifest.json`. The Chrome Web Store workflow uploads the package and submits it for review. After approval, publish it from the store dashboard. Running the workflow manually only checks store access.
 
 GPT Batch Manager is a lightweight Chrome and Edge extension for organizing ChatGPT conversations. Select multiple chats directly in the sidebar to archive or delete them, move them to a project, or export a list.
+
+### What's New in v0.2.38
+
+- Choose the destination once. Batch moves no longer open individual chat menus.
+- Archive, move, and delete continue past individual 404s and retry transient server errors once. Unconfirmed chats stay selected.
 
 ### What's New in v0.2.37
 
@@ -182,6 +192,6 @@ Select conversations in the sidebar, or click **全选未归档** (Select all un
 
 ### Notes
 
-Listing, deleting, archiving, and resolving labels for collapsed projects rely on ChatGPT's undocumented web endpoints and may break when the site changes. If collapsed-project label lookup returns 401/403, the extension stops retrying on that page; Recents chats whose project cannot be inferred locally may have no label. Moving relies on the site's menu or drag-and-drop structure. Label lookup uses project names and conversation IDs, without requesting message content. Requests go only to the current ChatGPT site; the session token stays in page memory. Deletion cannot be undone, so test with a few expendable conversations first.
+Listing, deleting, archiving, moving, and resolving labels for collapsed projects rely on ChatGPT's undocumented web endpoints and may break when the site changes. If collapsed-project label lookup returns 401/403, the extension stops retrying on that page; Recents chats whose project cannot be inferred locally may have no label. Moving requires an identifiable destination project ID. Label lookup uses project names and conversation IDs, without requesting message content. Requests go only to the current ChatGPT site; the session token stays in page memory. Deletion cannot be undone, so test with a few expendable conversations first.
 
 The extension uses your existing ChatGPT sign-in and requires no separate account. Conversation data is never sent to the developer’s servers. [Privacy Policy](PRIVACY.md)

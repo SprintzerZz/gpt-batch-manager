@@ -1,0 +1,76 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Silent batch actions</title>
+<nav id="sidebar">
+  <h3>项目</h3>
+  <div class="group/folder-row"><span data-marquee-content="true">Target</span></div>
+  <h3>最近</h3>
+</nav>
+<div id="result">PENDING</div>
+<script>
+  const params = new URLSearchParams(location.search);
+  const action = params.get('action') || 'move';
+  const mode = params.get('mode') || 'success';
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const calls = [];
+  let menus = 0;
+  let locked = false;
+  const rows = Array.from({length: 6}, (_, i) => {
+    const row = document.createElement('div');
+    row.dataset.sidebarItem = 'true';
+    row.innerHTML = '<a href="/c/chat-' + i + '">Chat ' + i + '</a><button aria-label="更多选项">...</button>';
+    for (const event of ['click', 'pointerdown']) row.lastChild.addEventListener(event, () => menus++);
+    document.querySelector('nav').append(row);
+    return row;
+  });
+  window.confirm = () => true;
+  window.fetch = async (input, options = {}) => {
+    const path = new URL(input).pathname;
+    if (path === '/api/auth/session') return Response.json({accessToken:'test'});
+    if (path.endsWith('/snorlax/sidebar')) {
+      await delay(150);
+      return Response.json({items:[{id:'g-p-target',name:'Target'}]});
+    }
+    if (!['PATCH','DELETE'].includes(options.method)) return Response.json({items:[]});
+    const id = path.split('/').pop();
+    calls.push({path, id, method:options.method, body:options.body});
+    if (mode === 'mixed' && id === 'chat-0') return new Response(null,{status:404});
+    if (id === 'chat-5') {
+      await delay(200);
+      locked = document.querySelector('[data-gbm-action="move"]').disabled;
+      if (mode === 'failed') return Response.json({success:false});
+      if (mode === 'retry' && calls.length === 6) return new Response(null,{status:503,headers:{'Retry-After':'0'}});
+    }
+    return action === 'delete' ? new Response(null,{status:204}) : Response.json({success:true});
+  };
+</script>
+<link rel="stylesheet" href="../styles.css">
+<script src="../content.js"></script>
+<script>
+  (async () => {
+    await delay(250);
+    for (const row of rows) row.querySelector('.gbm-checkbox').click();
+    const button = document.querySelector('[data-gbm-action="'+action+'"]');
+    button.click();
+    if (action === 'move') document.querySelector('.gbm-project-picker__list button').click();
+    for (let i=0; i<100 && button.disabled; i++) await delay(50);
+    await delay(100);
+    const status = document.querySelector('.gbm-status').textContent;
+    const failed = mode === 'mixed' ? 0 : mode === 'failed' ? 5 : -1;
+    const valid = rows.every((row,i) => {
+      const id = 'chat-'+i;
+      const requests = calls.filter(call => call.id === id);
+      return requests.length === (mode === 'retry' && i === 5 ? 2 : 1) &&
+        requests.every(call => action === 'delete'
+          ? call.method === 'DELETE' && call.path === '/backend-api/conversation/id/'+id
+          : call.method === 'PATCH' && call.path === '/backend-api/conversation/'+id &&
+            call.body === JSON.stringify(action === 'move' ? {gizmo_id:'g-p-target'} : {is_archived:true})) &&
+        (action === 'move' ? (row.querySelector('.gbm-project-tag')?.textContent === 'Target') === (failed !== i)
+          : row.classList.contains('gbm-hidden') === (failed !== i)) &&
+        (failed !== i || row.querySelector('.gbm-checkbox').checked);
+    });
+    document.querySelector('#result').textContent = valid && !menus && locked && !button.disabled &&
+      status.includes(failed < 0 ? '6/6' : '5/6') && document.querySelector('.gbm-count').textContent.includes(failed < 0 ? '0' : '1')
+      ? 'GBM_TEST_PASS_BATCH' : 'FAIL: '+JSON.stringify({status,valid,menus,locked,calls});
+  })().catch(error => document.querySelector('#result').textContent = 'FAIL: '+error);
+</script>
