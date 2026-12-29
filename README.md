@@ -22,6 +22,12 @@
 
 GPT Batch Manager 是一款轻量的 Chrome / Edge 扩展。在 ChatGPT 侧栏勾选多条对话，即可批量归档、删除、移动到项目或导出列表。
 
+### v0.2.39 更新内容
+
+- 修复删除项目后，已失效的对话仍出现在“最近”和星标列表中的问题。插件会核对项目和未归档对话列表，并清除失效对话的勾选状态。
+- 折叠文件夹或将对话移入其他项目时，保留仍然有效的对话。若服务器更新有延迟，插件会再次核对。无法完整读取列表时会保留原记录。
+- 核对过程只读取列表，不会额外发送删除请求。
+
 ### v0.2.38 更新内容
 
 - 批量移动只需选择一次项目，执行时不再逐条打开对话菜单。
@@ -111,6 +117,12 @@ Chrome 用户可直接从 [Chrome 网上应用店](https://chromewebstore.google
 Attach `gpt-batch-manager-v<version>.zip` to a published GitHub release. The version must match the tag and the ZIP's `manifest.json`. The Chrome Web Store workflow uploads the package and submits it for review. After approval, publish it from the store dashboard. Running the workflow manually only checks store access.
 
 GPT Batch Manager is a lightweight Chrome and Edge extension for organizing ChatGPT conversations. Select multiple chats directly in the sidebar to archive or delete them, move them to a project, or export a list.
+
+### What's New in v0.2.39
+
+- Fixed stale chats remaining in Recents and Starred after a project was deleted. The extension checks the project and unarchived chat lists and clears selections for missing chats.
+- Chats stay visible when a folder is collapsed or a chat has moved to another project. The extension rechecks delayed updates and keeps existing entries if it cannot read the complete lists.
+- These checks are read-only and never issue additional delete requests.
 
 ### What's New in v0.2.38
 

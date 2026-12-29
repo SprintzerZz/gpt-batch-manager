@@ -46,6 +46,8 @@
     projectColors: new Map(),
     projectRows: new WeakMap(),
     projectSlots: new Map(),
+    pendingProjectChecks: new Map(),
+    projectCheckTimer: null,
     hiddenIds: new Set(),
     hiddenRows: new WeakMap(),
     projectLookupTimer: null,
@@ -180,6 +182,7 @@
       const descriptor = { name: project.name, key: projectPath(project.link) || project.key };
       const id = conversationId(link);
       // 侧栏旧行和移动前发出的标签查询可能晚于 PATCH 返回。
+      if (state.hiddenIds.has(id)) return;
       if (state.movedIds.has(id)) {
         if (state.projectById.get(id)?.key !== descriptor.key) return;
         state.movedIds.delete(id);
@@ -194,6 +197,8 @@
       }
       if (state.hiddenIds.has(id)) {
         conversationRow(link).classList.add('gbm-hidden');
+        const box = link.querySelector('.gbm-checkbox');
+        if (box) box.checked = false;
         return;
       }
       // 默认直接显示最近聊天（非项目文件夹内）的标签；开启“文件夹内显示标签”后项目子聊天也显示。
@@ -236,10 +241,23 @@
 
   function syncProjectNames(projects) {
     const currentNames = new Set(projects.map((project) => project.name));
+    const previousSlots = state.projectSlots;
+    state.projectSlots = new Map();
+    // 删除后相邻文件夹会补位，位置相同不能证明项目改名。
+    const shrinking = projects.length < previousSlots.size;
+    if (shrinking) {
+      for (const old of previousSlots.values()) {
+        if (currentNames.has(old.name)) continue;
+        const api = state.apiProjects.filter((entry) => entry.name === old.name);
+        const key = canonicalGizmoId(old.key) ? old.key : api.length === 1 ? api[0].key : old.key;
+        state.pendingProjectChecks.set(key, { name: old.name, key });
+      }
+      if (state.pendingProjectChecks.size) scheduleProjectCheck();
+    }
     for (const project of projects) {
       const path = projectPath(project.link);
       const slot = path || project.key.replace(/^(folder:\d+):.*$/, '$1');
-      const previous = state.projectRows.get(project.link) || state.projectSlots.get(slot);
+      const previous = shrinking ? null : state.projectRows.get(project.link) || previousSlots.get(slot);
       const nextKey = path || project.key;
       if (previous && previous.name !== project.name && !currentNames.has(previous.name)) {
         const oldColor = state.projectColors.get(previous.name.trim().normalize('NFKC').toLocaleLowerCase());
@@ -256,6 +274,64 @@
       state.projectRows.set(project.link, snapshot);
       state.projectSlots.set(slot, snapshot);
     }
+  }
+
+  function scheduleProjectCheck(attempt = 0) {
+    clearTimeout(state.projectCheckTimer);
+    state.projectCheckTimer = setTimeout(async () => {
+      const pending = [...state.pendingProjectChecks.values()];
+      state.pendingProjectChecks.clear();
+      const visible = sidebarProjects();
+      const missing = pending.filter((old) => !visible.some((p) =>
+        p.name === old.name || projectPath(p.link) === old.key));
+      if (!missing.length) return;
+      try {
+        // 等待删除前已发出的查询完成，避免旧响应覆盖新结果。
+        await Promise.all([state.apiProjectsPromise, state.projectLookupPromise]);
+        const fresh = await fetchApiProjects({ force: true, requireComplete: true });
+        if (!fresh) return;
+        const removed = missing.filter((old) => !fresh.some((p) =>
+          p.key === old.key || p.name === old.name));
+        const retry = new Set(missing.filter((old) => !removed.includes(old)));
+        if (removed.length) {
+          const affected = new Map([...state.projectById].filter(([, project]) =>
+            removed.some((old) => old.key === project.key || old.name === project.name)));
+          if (affected.size) {
+            const live = await fetchAllConversations(() => {}, undefined, true);
+            const stale = new Set();
+            for (const [id, previous] of affected) {
+              if (state.projectById.get(id)?.key !== previous.key || state.hiddenIds.has(id)) continue;
+              const source = removed.find((old) => old.key === previous.key || old.name === previous.name);
+              if (live.get(id) && (source.key === '/g/' + live.get(id) ||
+                  !fresh.some((p) => p.gizmoId === live.get(id)))) {
+                retry.add(source);
+                continue;
+              }
+              state.projectById.delete(id);
+              state.movedIds.delete(id);
+              if (live.has(id)) {
+                const destination = fresh.find((p) => p.gizmoId === live.get(id));
+                if (destination) state.projectById.set(id, { name: destination.name, key: destination.key });
+                continue;
+              }
+              stale.add(id);
+              state.hiddenIds.add(id);
+              state.selected.delete(id);
+              state.knownAllIds?.delete(id);
+            }
+            pruneStarredIds(stale);
+          }
+          scheduleDecorate();
+        }
+        // 项目列表可能稍晚于页面更新。
+        if (!attempt) {
+          for (const old of retry) state.pendingProjectChecks.set(old.key, old);
+          if (state.pendingProjectChecks.size) scheduleProjectCheck(1);
+        }
+      } catch {
+        // 列表不完整或无权读取时保留对话。
+      }
+    }, attempt ? 2000 : 500);
   }
 
   function cleanHeadingText(node) {
@@ -949,14 +1025,17 @@
     }
   }
 
-  async function fetchApiProjects({ force = false } = {}) {
+  async function fetchApiProjects({ force = false, requireComplete = false } = {}) {
     if (!force && state.apiProjects.length && Date.now() - state.apiProjectsAt < 60000) {
       return state.apiProjects;
     }
-    if (state.apiProjectsPromise) return state.apiProjectsPromise;
+    if (state.apiProjectsPromise) {
+      if (!requireComplete) return (await state.apiProjectsPromise) ?? state.apiProjects;
+      await state.apiProjectsPromise;
+    }
     state.apiProjectsPromise = (async () => {
       try {
-        if (!await getAccessToken()) return state.apiProjects;
+        if (!await getAccessToken()) return requireComplete ? null : state.apiProjects;
         const collected = [];
         const seen = new Set();
         const cursors = new Set();
@@ -967,9 +1046,10 @@
           url.searchParams.set('conversations_per_gizmo', '1');
           if (cursor) url.searchParams.set('cursor', cursor);
           const page = await readProjectJson(url);
-          if (!Array.isArray(page.items)) break;
+          if (!Array.isArray(page.items)) return requireComplete ? null : state.apiProjects;
           for (const item of page.items) {
             const parsed = extractApiProject(item);
+            if (!parsed && requireComplete) return null;
             if (!parsed || seen.has(parsed.id)) continue;
             seen.add(parsed.id);
             const entry = { id: parsed.id, gizmoId: parsed.id, name: parsed.name, key: `/g/${parsed.id}`, link: null };
@@ -977,16 +1057,21 @@
             projectColor(parsed.name);
             addProjectConversations(parsed.conversations?.items, { name: parsed.name, key: entry.key }, new Set());
           }
-          if (!page.cursor || cursors.has(page.cursor)) break;
+          if (!page.cursor) {
+            cursor = null;
+            break;
+          }
+          if (cursors.has(page.cursor)) break;
           cursors.add(page.cursor);
           cursor = page.cursor;
         }
-        if (collected.length) {
+        if (requireComplete && cursor) return null;
+        if (collected.length || requireComplete) {
           state.apiProjects = collected;
           state.apiProjectsAt = Date.now();
         }
       } catch {
-        // 静默失败：无登录会话或测试页环境下回退到侧栏 DOM 识别结果。
+        if (requireComplete) return null;
       }
       return state.apiProjects;
     })().finally(() => {
@@ -1145,7 +1230,7 @@
     }
   }
 
-  async function fetchAllConversations(onProgress, signal) {
+  async function fetchAllConversations(onProgress, signal, idsOnly = false) {
     const conversations = new Map();
     let offset = 0;
     while (true) {
@@ -1157,6 +1242,7 @@
       let token = await getAccessToken();
       if (!token) throw new Error(t('无法获取 ChatGPT 登录会话', 'Could not get the ChatGPT session'));
       let response = await fetch(url, {
+        cache: 'no-store',
         credentials: 'include',
         signal,
         headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }
@@ -1175,6 +1261,12 @@
       const page = await response.json();
       if (!Array.isArray(page.items)) throw new Error(t('对话列表格式发生变化', 'The conversation list format changed'));
       for (const item of page.items) {
+        if (idsOnly) {
+          const id = item?.id || item?.conversation_id;
+          if (typeof id !== 'string' || !id || conversations.has(id)) throw new Error('Incomplete conversation list');
+          conversations.set(id, item.gizmo_id || item.project_id || null);
+          continue;
+        }
         if (typeof item.id !== 'string' || state.hiddenIds.has(item.id)) continue;
         const link = findConversationLink(item.id);
         conversations.set(item.id, {
@@ -1185,12 +1277,14 @@
         });
       }
       const total = Number.isFinite(page.total) ? page.total : null;
+      if (idsOnly && total === null && (page.has_more || page.cursor) && !page.items.length) throw new Error('Incomplete list');
       offset += page.items.length;
       onProgress(conversations.size, total);
       if (page.items.length === 0) {
         if (total !== null && offset < total) throw new Error(t(`只读取到 ${offset}/${total} 个对话`, `Only loaded ${offset}/${total} conversations`));
         break;
       }
+      if (idsOnly && (page.has_more || page.cursor)) continue;
       if (total !== null ? offset >= total : page.items.length < LIST_PAGE_SIZE) break;
     }
     return conversations;
